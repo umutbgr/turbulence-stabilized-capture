@@ -128,6 +128,34 @@ Note: while the drone is ON THE GROUND (disarmed/landed) this force has no
 visible effect because of ground friction — to observe it, arm and take off
 from QGroundControl (or use `scripts/test_env.sh --takeoff`).
 
+## A third real bug found and fixed: wrong gyro axis for the camera roll
+
+The node used `angular_velocity.z` as the camera roll rate. That is only
+correct for a downward-looking camera. `x500_mono_cam` has a
+**forward-looking** camera, so its optical axis is the body **x** axis.
+With `z`, the Kalman filter fused the yaw rate with the image roll.
+
+- **Fix:** new parameters `imu_roll_axis` (default `x`) and `imu_roll_sign`
+  (default `1.0`) in `config/params.yaml`.
+- **Verification (2026-10-11, live SITL, medium wind, 489 frames in the
+  air):** correlation of the per-frame gyro integral with the image roll
+  delta: x = +0.77, y = 0.04, z = -0.32. RMS per frame: gyro x 0.121°,
+  image 0.129°. So axis `x` with sign `+1` is correct.
+
+## A fourth real problem found and fixed: `gz sim` missing after installing ros_gz_bridge
+
+After `sudo apt install ros-jazzy-ros-gz-bridge`, `start` hung at "Waiting
+for the world". The package also installs `ros-jazzy-gz-tools-vendor`. With
+ROS sourced, `gz` on PATH is the ROS vendor tool, which has no `sim` command,
+and `GZ_CONFIG_PATH` points to the vendor config. So Gazebo did not start,
+and PX4's startup script also waited for the world and failed.
+
+- **Fix (`scripts/test_env.sh`):** unset `GZ_CONFIG_PATH`, use `/usr/bin/gz`,
+  and put a shim `.run/bin/gz -> /usr/bin/gz` first in PATH so PX4 also uses
+  the system Gazebo Harmonic tool.
+- **Verification:** `start` with ROS sourced passed all 7 steps; camera
+  ~22 Hz, IMU ~248 Hz, stabilized output ~18 Hz.
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without
@@ -162,10 +190,10 @@ the pipeline math and code paths with the real classes.
   scene) look like translation in the image — so we handle them separately
   with `TranslationTrajectorySmoother`, not as rotation.
 - Which gyro axis matches the camera roll axis depends on the mounting
-  alignment of the IMU and camera. Currently `msg->angular_velocity.z` is
-  used and the camera optical axis is **assumed** to be aligned with the
-  drone body +z axis. On real hardware, verify this assumption or add an
-  axis transform (extrinsic calibration).
+  alignment of the IMU and camera. It is set with `imu_roll_axis` /
+  `imu_roll_sign` (default `x`, `+1` for the forward camera of
+  `x500_mono_cam`, verified in SITL). On real hardware, verify it again or
+  add a full axis transform (extrinsic calibration).
 - In very low-texture scenes (if `FrameMotionEstimator` finds < 12 inliers)
   the image measurement is skipped and only gyro integration is used (drift
   can build up) — this is normal, expected "graceful degradation".
@@ -234,9 +262,11 @@ the pipeline math and code paths with the real classes.
       higher ratios — experiment with the initial covariance of
       `RollRateFusionFilter` and the `alpha` value of
       `TranslationTrajectorySmoother`, see `scripts/run_demo.sh`).
-- [ ] Bridge the Gazebo camera + IMU topics to ROS2 with `ros_gz_bridge`
-      and test the node end to end (required for the real SITL test).
-- [ ] Verify/correct the IMU-camera axis alignment assumption.
+- [x] Bridge the Gazebo camera + IMU topics to ROS2 with `ros_gz_bridge`
+      and run the node end to end (done 2026-10-11).
+- [ ] Measure the stabilization improvement in SITL (raw vs stabilized
+      jitter at low / medium / high wind).
+- [x] Verify/correct the IMU-camera axis alignment (done 2026-10-11: axis x, sign +1).
 - [ ] Add unit tests (gtest).
 - [ ] **Phase 2 (later):** compensation of camera/transmission latency
       (time synchronization + prediction based) — outside the scope of this
