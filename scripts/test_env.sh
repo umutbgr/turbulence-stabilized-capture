@@ -35,6 +35,16 @@ QGC_APPIMAGE="$HOME/Applications/QGroundControl-x86_64.AppImage"
 LOG_DIR="$PROJECT_DIR/logs"
 RUN_DIR="$PROJECT_DIR/.run"
 export GZ_IP=127.0.0.1
+# ROS 2 Jazzy ros_gz packages add their own gz tool (gz_tools_vendor) with no
+# "sim" command, and ROS sets GZ_CONFIG_PATH for it. Use the system Gazebo
+# Harmonic tool and its default config for all Gazebo commands. PX4's startup
+# script also calls "gz" from PATH, so a shim directory goes first in PATH.
+GZ_BIN=/usr/bin/gz
+unset GZ_CONFIG_PATH
+GZ_SHIM_DIR="$RUN_DIR/bin"
+mkdir -p "$GZ_SHIM_DIR"
+ln -sf "$GZ_BIN" "$GZ_SHIM_DIR/gz"
+export PATH="$GZ_SHIM_DIR:$PATH"
 
 usage() {
   sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
@@ -114,16 +124,16 @@ set +u
 # shellcheck disable=SC1091
 . "$PX4_ROOTFS/gz_env.sh"
 set -u
-nohup gz sim --verbose=1 -r -s "$WORLD_FILE" > "$LOG_DIR/gazebo.log" 2>&1 &
+nohup "$GZ_BIN" sim --verbose=1 -r -s "$WORLD_FILE" > "$LOG_DIR/gazebo.log" 2>&1 &
 echo $! > "$RUN_DIR/gz_server.pid"; disown
-nohup gz sim -g > "$LOG_DIR/gazebo_gui.log" 2>&1 &
+nohup "$GZ_BIN" sim -g > "$LOG_DIR/gazebo_gui.log" 2>&1 &
 echo $! > "$RUN_DIR/gz_gui.pid"; disown
 
 echo -n "Waiting for the world"
 ok=0
 for _ in $(seq 1 30); do
   sleep 1; echo -n "."
-  if gz topic -l 2>/dev/null | grep -q "^/world/$WORLD_NAME/clock"; then ok=1; break; fi
+  if "$GZ_BIN" topic -l 2>/dev/null | grep -q "^/world/$WORLD_NAME/clock"; then ok=1; break; fi
 done
 echo ""
 [ "$ok" = "1" ] || { echo "ERROR: Gazebo world did not open. Log: $LOG_DIR/gazebo.log"; tail -15 "$LOG_DIR/gazebo.log"; exit 1; }
@@ -141,7 +151,7 @@ echo -n "Waiting for the camera drone"
 ok=0
 for _ in $(seq 1 40); do
   sleep 1; echo -n "."
-  if gz topic -l 2>/dev/null | grep -q "/model/$GZ_MODEL_NAME/link/camera_link/sensor/camera/image"; then ok=1; break; fi
+  if "$GZ_BIN" topic -l 2>/dev/null | grep -q "/model/$GZ_MODEL_NAME/link/camera_link/sensor/camera/image"; then ok=1; break; fi
 done
 echo ""
 [ "$ok" = "1" ] || { echo "ERROR: drone/camera did not appear. Log: $LOG_DIR/px4_sitl.log"; tail -15 "$LOG_DIR/px4_sitl.log"; exit 1; }

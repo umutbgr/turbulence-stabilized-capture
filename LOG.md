@@ -364,3 +364,24 @@ written to the log but not shown to the user).
   invalid `imu_roll_axis` is rejected. Not tested with live camera/IMU data,
   because `ros_gz_bridge` is not installed. The sign of `imu_roll_sign` must
   be verified with real data.
+
+## 2026-10-11 — `start` hung at "Waiting for the world": fixed, live test passed
+
+- **Cause:** installing `ros-jazzy-ros-gz-bridge` also installed
+  `ros-jazzy-gz-tools-vendor`. With ROS sourced, `gz` on PATH is
+  `/opt/ros/jazzy/opt/gz_tools_vendor/bin/gz`, which has no `sim` command,
+  and `GZ_CONFIG_PATH` points to the ROS vendor config. So `gz sim` never
+  started, and PX4's own startup script ("Waiting for Gazebo world...") also
+  failed.
+- **Fix (`scripts/test_env.sh`):** unset `GZ_CONFIG_PATH`, use `/usr/bin/gz`,
+  and put a shim directory `.run/bin/gz -> /usr/bin/gz` first in PATH so PX4
+  also uses the system Gazebo Harmonic tool.
+- **Live test with `start` (ROS sourced, medium wind):** all 7 steps passed.
+  Rates: `/camera/image_raw` ~22 Hz, `/imu` ~248 Hz,
+  `/turbulence_stabilization_node/stabilized` ~18 Hz. The display window
+  opened.
+- **Gyro axis/sign check (489 frames in the air):** correlation of the
+  per-frame gyro integral with the vision roll delta: x = +0.77,
+  y = 0.04, z = -0.32. RMS per frame: gyro x 0.121°, vision 0.129°. So
+  `imu_roll_axis: x` and `imu_roll_sign: 1.0` are correct; the old `z`
+  assumption was wrong.
