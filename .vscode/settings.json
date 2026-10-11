@@ -1,3 +1,3 @@
 {
-    "cmake.sourceDirectory": "/home/umut/Desktop/projeler/px4-ruzgar-goruntu-stabilizasyon/ros2_ws/src/ruzgar_stabilizasyon"
+    "cmake.sourceDirectory": "${workspaceFolder}/ros2_ws/src/turbulence_stabilization"
 }

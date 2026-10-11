@@ -1,26 +1,26 @@
-# ros_gz_bridge ayar dosyasi: Gazebo -> ROS2 kamera ve IMU koprusu.
-# ROS2 tarafindaki adlar params.yaml ile ayni. Node kodu degismez.
-# Dunya: turbulans_test, model ornegi: x500_mono_cam_0 (PX4 instance 0).
+# ros_gz_bridge config: Gazebo -> ROS2 camera and IMU bridge.
+# ROS2-side names match params.yaml. The node code does not change.
+# World: turbulence_test, model instance: x500_mono_cam_0 (PX4 instance 0).
 - ros_topic_name: "/camera/image_raw"
-  gz_topic_name: "/world/turbulans_test/model/x500_mono_cam_0/link/camera_link/sensor/camera/image"
+  gz_topic_name: "/world/turbulence_test/model/x500_mono_cam_0/link/camera_link/sensor/camera/image"
   ros_type_name: "sensor_msgs/msg/Image"
   gz_type_name: "gz.msgs.Image"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "/camera/camera_info"
-  gz_topic_name: "/world/turbulans_test/model/x500_mono_cam_0/link/camera_link/sensor/camera/camera_info"
+  gz_topic_name: "/world/turbulence_test/model/x500_mono_cam_0/link/camera_link/sensor/camera/camera_info"
   ros_type_name: "sensor_msgs/msg/CameraInfo"
   gz_type_name: "gz.msgs.CameraInfo"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "/imu"
-  gz_topic_name: "/world/turbulans_test/model/x500_mono_cam_0/link/base_link/sensor/imu_sensor/imu"
+  gz_topic_name: "/world/turbulence_test/model/x500_mono_cam_0/link/base_link/sensor/imu_sensor/imu"
   ros_type_name: "sensor_msgs/msg/Imu"
   gz_type_name: "gz.msgs.IMU"
   direction: GZ_TO_ROS
 
 - ros_topic_name: "/clock"
-  gz_topic_name: "/world/turbulans_test/clock"
+  gz_topic_name: "/world/turbulence_test/clock"
   ros_type_name: "rosgraph_msgs/msg/Clock"
   gz_type_name: "gz.msgs.Clock"
   direction: GZ_TO_ROS

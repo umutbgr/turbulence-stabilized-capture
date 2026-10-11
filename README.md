@@ -1,116 +1,121 @@
-# px4-ruzgar-goruntu-stabilizasyon
+# Stabilized Image Capture in Turbulent Air
 
-Rüzgardan kaynaklanan sallanma/titreşime karşı drone kamera görüntüsünü
-stabilize eden, PX4 + MAVLink + ROS2 + Gazebo ile test edilen bir proje.
+A project that stabilizes a drone camera image against wind-induced sway and
+vibration, tested with PX4 + MAVLink + ROS2 + Gazebo.
 
-> **Not:** Kamera/iletim hattı gecikmesinin (latency) telafisi **2. aşama**
-> olarak planlandı, bu depo şimdilik sadece 1. aşamayı (rüzgar/titreşim
-> stabilizasyonu) kapsıyor. Detaylar ve gerekçeler:
-> [`docs/optimizasyon_plani.md`](docs/optimizasyon_plani.md).
-> Yapılan işlerin günlüğü: [`LOG.md`](LOG.md).
+> **Note:** Compensation of camera/transmission latency is planned as
+> **phase 2**; for now this repository covers only phase 1 (wind/vibration
+> stabilization). Details and reasoning:
+> [`docs/optimization_plan.md`](docs/optimization_plan.md).
+> Work log: [`LOG.md`](LOG.md).
 
-## Yaklaşım (özet)
+## Approach (summary)
 
-Gerçek gimbal-siz EIS sistemlerinde kullanılan yöntem: IMU gyro + optical
-flow tabanlı görüntü ölçümünün Kalman füzyonu (roll + gyro bias tahmini),
-artı öteleme titremesi için trajektori yumuşatma:
+The method used in real gimbal-less EIS systems: Kalman fusion of the IMU
+gyro and an optical-flow-based image measurement (roll + gyro bias
+estimation), plus trajectory smoothing for translational jitter:
 
 ```
 IMU (sensor_msgs/Imu)      ──> RollRateFusionFilter (gyro predict) ─┐
-                                                                     ├─> warpAffine ─> /ruzgar_stabilizasyon_node/stabilized
-kamera (sensor_msgs/Image) ──> FrameMotionEstimator (optical flow) ─┤
+                                                                     ├─> warpAffine ─> /turbulence_stabilization_node/stabilized
+camera (sensor_msgs/Image) ──> FrameMotionEstimator (optical flow) ─┤
                                 │                                   │
                                 └─> RollRateFusionFilter.update()    │
                                 └─> TranslationTrajectorySmoother ───┘
 ```
 
-## Dizin yapısı
+## Directory layout
 
 ```
-docs/optimizasyon_plani.md              optimizasyon yöntemi kararları + test planı
-LOG.md                                  yapılan işlerin kronolojik günlüğü
-worlds/ruzgar_{hafif,orta,siddetli}.sdf PX4 windy.sdf tabanlı, farklı rüzgar hızlı Gazebo dünyaları
-ros2_ws/src/ruzgar_stabilizasyon/       ana algoritma paketi (C++, ament_cmake)
-ros2_ws/src/stabilizasyon_metrikleri_py/ jitter metriklerini CSV'ye yazan logger (Python, ament_python)
-scripts/ortami_baslat.sh                PX4+Gazebo+QGC+rüzgarı TEK KOMUTLA başlatır (idempotent)
-scripts/ortami_durdur.sh                yukarıdakini durdurur
-scripts/run_sitl_gazebo.sh              sadece PX4 SITL + Gazebo (rüzgarlı dünya) başlatma betiği
-scripts/ruzgar_enjekte.py               çalışan simülasyona gerçek zamanlı rüzgar kuvveti enjekte eder
-scripts/run_demo.sh                     bağımsız demo (PX4/Gazebo gerekmez, bkz. aşağıda)
-demo_output/                            run_demo.sh çıktıları (video + CSV)
+docs/optimization_plan.md                 optimization method decisions + test plan
+LOG.md                                    chronological work log
+worlds/turbulence_test.sdf                test world with visual targets for optical flow
+worlds/wind_{low,medium,high}.sdf         Gazebo worlds based on PX4 windy.sdf, different wind speeds
+config/gz_bridge.yaml                     ros_gz_bridge config (Gazebo camera/IMU -> ROS2)
+ros2_ws/src/turbulence_stabilization/     main algorithm package (C++, ament_cmake)
+ros2_ws/src/stabilization_metrics_py/     logger that writes jitter metrics to CSV (Python, ament_python)
+scripts/test_env.sh                       starts the turbulence test environment with ONE COMMAND
+scripts/inject_wind.py                    injects real-time turbulent wind force into the running simulation
+scripts/takeoff.py                        automatic arm + takeoff over MAVLink
+scripts/start_env.sh                      older: PX4+Gazebo+QGC+wind with the windy world (idempotent)
+scripts/stop_env.sh                       stops everything started above
+scripts/run_sitl_gazebo.sh                start script for PX4 SITL + Gazebo (windy world) only
+scripts/run_demo.sh                       standalone demo (no PX4/Gazebo needed, see below)
+demo_output/                              run_demo.sh outputs (video + CSV)
 ```
 
-## Gereksinimler (bu makinede doğrulandı)
+## Requirements (verified on this machine)
 
 - ROS2 Jazzy (`/opt/ros/jazzy`)
 - Gazebo Harmonic / gz-sim 8.x
 - OpenCV 4.6, Eigen3 3.4, `cv_bridge`
-- `~/PX4-Autopilot` (klonlu, `px4_sitl_default` ile build edilmiş;
-  `PX4_GZ_WORLD` ile rüzgarlı dünya seçimi PX4'ün kendi dokümantasyonunda
-  doğrulandı)
+- `~/PX4-Autopilot` (cloned and built with `px4_sitl_default`;
+  world selection with `PX4_GZ_WORLD` is confirmed in PX4's own
+  documentation)
+- `pymavlink`, `python3-gz-transport13`, `python3-gz-msgs10`
 
-Henüz kurulu değil, SITL entegrasyonu için gerekecek: `ros_gz_bridge`
-(Gazebo <-> ROS2 kamera/IMU topic köprüsü).
+Needed for the SITL integration: `ros_gz_bridge`
+(Gazebo <-> ROS2 camera/IMU topic bridge):
+`sudo apt install ros-jazzy-ros-gz-bridge`.
 
-## Türbülans test ortamı (ana yöntem)
+## Turbulence test environment (main method)
 
-Kameralı drone (`gz_x500_mono_cam`) + görsel hedefli dünya
-(`worlds/turbulans_test.sdf`) + türbülans. PX4-Autopilot klasörüne dosya eklemez.
-
-```bash
-./scripts/test_ortami.sh low|medium|high     # hazır seviye: 3 / 8 / 14 m/s
-./scripts/test_ortami.sh 11                   # ortalama rüzgar, m/s (0-40)
-./scripts/test_ortami.sh 11 --yon 90          # rüzgar yönü, derece
-./scripts/test_ortami.sh high --kalkis        # otomatik arm + 5 m kalkış
-./scripts/test_ortami.sh medium --qgc-yok     # QGroundControl açma
-./scripts/test_ortami.sh --ruzgar 6           # çalışırken sadece rüzgarı değiştir
-./scripts/test_ortami.sh --durdur             # hepsini durdur
-```
-
-Türbülans modeli (`scripts/ruzgar_enjekte.py`): ortalama rüzgar +
-Dryden'e yakın Gauss-Markov türbülans + rastgele ani esinti + dönme
-türbülansı (tork). Ayar sabitleri dosyanın başında.
-
-ROS2 topic'leri (`config/gz_bridge.yaml`): `/camera/image_raw`,
-`/camera/camera_info`, `/imu`, `/clock`. `params.yaml` ile aynı.
-Köprü için bir kez: `sudo apt install ros-jazzy-ros-gz-bridge`.
-
-## Eski: windy dünyası ile başlat/durdur
-
-PX4 SITL + Gazebo (rüzgarlı dünya) + QGroundControl + rüzgar enjeksiyonunu
-tek seferde ayağa kaldırmak için:
+Drone with camera (`gz_x500_mono_cam`) + world with visual targets
+(`worlds/turbulence_test.sdf`) + turbulence. No files are added to the
+PX4-Autopilot folder.
 
 ```bash
-./scripts/ortami_baslat.sh orta windy   # [siddet] [world], ikisi de opsiyonel
+./scripts/test_env.sh low|medium|high     # preset level: 3 / 8 / 14 m/s
+./scripts/test_env.sh 11                   # mean wind, m/s (0-40)
+./scripts/test_env.sh 11 --dir 90          # wind direction, degrees
+./scripts/test_env.sh high --takeoff       # automatic arm + 5 m takeoff
+./scripts/test_env.sh medium --no-qgc      # do not open QGroundControl
+./scripts/test_env.sh --wind 6             # change only the wind while running
+./scripts/test_env.sh --stop               # stop everything
 ```
 
-Her bileşen **idempotent**'tir — zaten çalışıyorsa yeniden başlatılmaz,
-sadece bilgi verir (çakışan ikinci bir PX4/Gazebo/QGC örneği açılmaz).
-Loglar `logs/` altına yazılır. Durdurmak için:
+Turbulence model (`scripts/inject_wind.py`): mean wind +
+Dryden-like Gauss-Markov turbulence + random gusts + rotational
+turbulence (torque). Tuning constants are at the top of the file.
+
+ROS2 topics (`config/gz_bridge.yaml`): `/camera/image_raw`,
+`/camera/camera_info`, `/imu`, `/clock`. Same as `params.yaml`.
+
+## Older: start/stop with the windy world
+
+To bring up PX4 SITL + Gazebo (windy world) + QGroundControl + wind
+injection in one step:
 
 ```bash
-./scripts/ortami_durdur.sh
+./scripts/start_env.sh medium windy   # [level] [world], both optional
 ```
 
-## Hemen deneyip gözlemlemek istersen (PX4/Gazebo gerekmez)
-
-`ros_gz_bridge` henüz kurulmadığı için tam SITL testi için biraz daha
-altyapı gerekiyor. Ama gerçek stabilizasyon kodunu hemen görmek için:
+Each component is **idempotent** — if it already runs, it is not restarted,
+only reported (no second conflicting PX4/Gazebo/QGC instance is opened).
+Logs are written under `logs/`. To stop:
 
 ```bash
-./scripts/run_demo.sh orta   # hafif | orta | siddetli
+./scripts/stop_env.sh
 ```
 
-Bu, sentetik (ama bilinen gerçek değerli) bir rüzgar sallanması üretip
-gerçek `RollRateFusionFilter` + `FrameMotionEstimator` +
-`TranslationTrajectorySmoother` sınıflarını çalıştırır ve
-`demo_output/karsilastirma.mp4` (sallanan vs stabilize edilmiş, yan yana)
-ile `demo_output/metrikler.csv` (kare bazında sayısal veri) üretir.
+## Quick try without PX4/Gazebo
 
-Bu demo sayesinde, görüntü tabanlı dönüş ölçümünün (`estimateAffinePartial2D`)
-render/düzeltme adımlarıyla (`getRotationMatrix2D`) ters işaretli
-çalıştığı **gerçek bir hata** bulunup düzeltildi — detaylar
-`docs/optimizasyon_plani.md` ve `LOG.md`'de.
+To see the real stabilization code right away:
+
+```bash
+./scripts/run_demo.sh medium   # low | medium | high
+```
+
+This generates synthetic (but with known true values) wind sway, runs the
+real `RollRateFusionFilter` + `FrameMotionEstimator` +
+`TranslationTrajectorySmoother` classes, and produces
+`demo_output/comparison.mp4` (shaky vs stabilized, side by side) and
+`demo_output/metrics.csv` (per-frame numeric data).
+
+With this demo, a **real bug** was found and fixed: the image-based
+rotation measurement (`estimateAffinePartial2D`) worked with the opposite
+sign to the render/correction steps (`getRotationMatrix2D`) — details in
+`docs/optimization_plan.md` and `LOG.md`.
 
 ## Build
 
@@ -120,51 +125,29 @@ colcon build --symlink-install
 source install/setup.bash
 ```
 
-Bu komutla paket **gerçekten derlendi ve çalıştırıldı** (bkz. LOG.md) —
-`ruzgar_stabilizasyon_node` parametreleri yükleyip başlıyor.
+## Running (wind test)
 
-## Çalıştırma (rüzgar testi)
-
-1. **(Tek seferlik, manuel)** Proje dünyalarını PX4'e bağla:
+1. Terminal 1 — test environment (Gazebo + PX4 SITL + bridge + turbulence):
    ```bash
-   ln -s "$(pwd)/worlds/ruzgar_orta.sdf" \
-     ~/PX4-Autopilot/Tools/simulation/gz/worlds/ruzgar_orta.sdf
-   # ruzgar_hafif.sdf ve ruzgar_siddetli.sdf için de aynısı
+   ./scripts/test_env.sh medium --takeoff
    ```
-2. Terminal 1 — PX4 SITL + rüzgarlı Gazebo dünyası:
-   ```bash
-   WORLD=ruzgar_orta ./scripts/run_sitl_gazebo.sh
-   # sembolik link atlanırsa, PX4'ün hazır 'windy' dünyasıyla da test edilebilir (varsayılan):
-   # ./scripts/run_sitl_gazebo.sh
-   ```
-3. **Önemli:** PX4'ün `windy`/`ruzgar_*` dünyaları, rüzgar verisini doğru
-   yüklüyor ama x500 araç modelinde `enable_wind` olmadığı için bu kuvvet
-   **drone'a hiç uygulanmıyor** (kök neden: `docs/optimizasyon_plani.md`).
-   Gerçek bir sallanma görmek için Terminal 2'de:
-   ```bash
-   python3 scripts/ruzgar_enjekte.py orta   # hafif | orta | siddetli
-   ```
-   Bu, çalışan simülasyona gz-transport üzerinden doğrudan kuvvet
-   yayınlar (PX4-Autopilot'a hiçbir dosya eklenmez/değiştirilmez).
-   Drone **yerdeyken** etkisi görünmez (zemin sürtünmesi) — QGroundControl
-   ile arm edip Takeoff yaptıktan sonra sallanma hemen gözlenir.
-4. Terminal 3 — stabilizasyon node'u:
+   **Important:** the drone does not move while it is **on the ground**
+   (ground friction). The sway is visible after arm + takeoff.
+2. Terminal 2 — stabilization node:
    ```bash
    cd ros2_ws && source install/setup.bash
-   ros2 launch ruzgar_stabilizasyon sitl_test.launch.py
+   ros2 launch turbulence_stabilization sitl_test.launch.py
    ```
-5. Terminal 4 (opsiyonel) — jitter metriklerini CSV'ye kaydet:
+3. Terminal 3 (optional) — write jitter metrics to CSV:
    ```bash
-   source install/setup.bash
-   ros2 run stabilizasyon_metrikleri_py stabilization_logger
+   source ros2_ws/install/setup.bash
+   ros2 run stabilization_metrics_py stabilization_logger
    ```
 
-## Durum / eksikler
+## Status / known gaps
 
-Bu bir **başlangıç iskeletidir**: `ruzgar_stabilizasyon` paketi
-derlenip (`colcon build`) node olarak çalıştırıldı ve parametreleri
-yükleyip beklemeye geçtiği doğrulandı, ama henüz gerçek PX4 SITL +
-Gazebo kamera/IMU verisiyle uçuş testinden geçmedi. Bilinen eksikler
-`docs/optimizasyon_plani.md` → "Sonraki adımlar" bölümünde listeli; en
-önemlisi Gazebo kamera/IMU topic'lerini ROS2'ye bağlayan
-`ros_gz_bridge` konfigürasyonunun yazılması.
+This is a **starting skeleton**: the `turbulence_stabilization` package
+builds (`colcon build`), runs as a node, loads its parameters, and waits
+for data. It has not yet been flight-tested with real PX4 SITL + Gazebo
+camera/IMU data through the bridge. Known gaps are listed in
+`docs/optimization_plan.md` → "Next steps".

@@ -1,30 +1,29 @@
 #!/usr/bin/env bash
-# PX4 SITL'i, ruzgar plugin'i etkin bir Gazebo Harmonic dunyasinda baslatir.
+# Starts PX4 SITL in a Gazebo Harmonic world with wind enabled.
 #
-# PX4_GZ_WORLD mekanizmasi PX4'un kendi dokumantasyonunda dogrulanmistir
-# (docs/en/sim_gazebo_gz/index.md, "Specify World"): PX4 bu dunyalari
-# $PX4_DIR/Tools/simulation/gz/worlds/<isim>.sdf altinda arar.
+# The PX4_GZ_WORLD mechanism is confirmed in PX4's own documentation
+# (docs/en/sim_gazebo_gz/index.md, "Specify World"): PX4 looks for these
+# worlds under $PX4_DIR/Tools/simulation/gz/worlds/<name>.sdf.
 #
-# Bu projenin ../worlds/ altindaki ruzgar_hafif.sdf / ruzgar_orta.sdf /
-# ruzgar_siddetli.sdf dosyalari, PX4'un kendi windy.sdf'ine dayanir ama
-# farkli ruzgar hizlariyla (~3 / ~8.5 / ~15.8 m/s). PX4'un bunlari
-# bulabilmesi icin ONCE asagidaki gibi (manuel, tek seferlik) sembolik
-# link olusturulmasi gerekir - bu script PX4-Autopilot checkout'una
-# otomatik dosya eklemez:
+# The wind_low.sdf / wind_medium.sdf / wind_high.sdf files under this
+# project's ../worlds/ are based on PX4's own windy.sdf but with different
+# wind speeds (~3 / ~8.5 / ~15.8 m/s). For PX4 to find them, FIRST create a
+# symbolic link as below (manual, one time) - this script does not add
+# files to the PX4-Autopilot checkout automatically:
 #
-#   ln -s "$(pwd)/../worlds/ruzgar_hafif.sdf" \
-#     "$PX4_DIR/Tools/simulation/gz/worlds/ruzgar_hafif.sdf"
-#   (ruzgar_orta.sdf ve ruzgar_siddetli.sdf icin de ayni sekilde)
+#   ln -s "$(pwd)/../worlds/wind_low.sdf" \
+#     "$PX4_DIR/Tools/simulation/gz/worlds/wind_low.sdf"
+#   (same for wind_medium.sdf and wind_high.sdf)
 #
-# Kurulumdan sonra:
-#   WORLD=ruzgar_orta ./run_sitl_gazebo.sh
+# After setup:
+#   WORLD=wind_medium ./run_sitl_gazebo.sh
 set -euo pipefail
 
 PX4_DIR="${PX4_DIR:-$HOME/PX4-Autopilot}"
-WORLD="${WORLD:-windy}"  # kurulum yapilmadiysa PX4'un hazir 'windy' dunyasini kullan
+WORLD="${WORLD:-windy}"  # without setup, use PX4's built-in 'windy' world
 
 if [ ! -d "$PX4_DIR" ]; then
-  echo "PX4-Autopilot bulunamadi: $PX4_DIR (PX4_DIR env degiskeniyle belirtebilirsin)" >&2
+  echo "PX4-Autopilot not found: $PX4_DIR (set it with the PX4_DIR env variable)" >&2
   exit 1
 fi
 
@@ -33,8 +32,8 @@ cd "$PX4_DIR"
 export PX4_SIM_MODEL="${PX4_SIM_MODEL:-gz_x500}"
 export PX4_GZ_WORLD="$WORLD"
 
-echo "PX4 SITL + Gazebo baslatiliyor (model=$PX4_SIM_MODEL, world=$PX4_GZ_WORLD)..."
+echo "Starting PX4 SITL + Gazebo (model=$PX4_SIM_MODEL, world=$PX4_GZ_WORLD)..."
 make px4_sitl "$PX4_SIM_MODEL"
 
-# TODO: ros_gz_bridge kurulumu + kamera/IMU topic koprusu eklenecek
-# (bkz. docs/optimizasyon_plani.md "Sonraki adimlar").
+# NOTE: the camera/IMU bridge to ROS2 is in scripts/test_env.sh
+# (config/gz_bridge.yaml).

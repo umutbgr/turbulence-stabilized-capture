@@ -1,0 +1,243 @@
+# Optimization Plan (Test File)
+
+> **Revision note (2026-10-05):** The first version of this file was based on
+> the wrong scope (compensation of camera/transmission latency). The user
+> corrected the scope: in **phase 1** the project targets **image
+> stabilization against wind-induced sway/vibration**. Latency compensation
+> will be handled later as **phase 2** and is out of scope for now. This file
+> was rewritten for the new scope.
+
+## Problem statement
+
+When the drone flies at a given wind speed, it sways/vibrates; this vibration
+reaches the camera and shows up in the image as high-frequency shake
+(roll/jitter) and frame-to-frame translational drift. Goal: build a system
+that produces a **smooth (stabilized) image** against this vibration and that
+can be tested in PX4 + ROS2 + Gazebo under realistic wind conditions.
+
+Optimization for delayed cameras (latency compensation) was moved to
+**phase 2** — the user's note: "first, a system that can capture a smooth
+image against sway in the wind" has priority.
+
+## Chosen method: gyro + optical flow fusion (approved by the user)
+
+Following the user's request for something "professional, that also solves
+real-world problems", the fusion approach used in real gimbal-less EIS
+(Electronic Image Stabilization) and digital image stabilization (DIS)
+systems was chosen:
+
+1. **IMU gyro integration** — gives a high-frequency, low-latency roll
+   estimate that **drifts over time due to bias**.
+2. **Image-based rotation measurement** (`FrameMotionEstimator`) —
+   feature tracking with `goodFeaturesToTrack` + `calcOpticalFlowPyrLK`,
+   then a robust 2D similarity transform (`estimateAffinePartial2D`) with
+   RANSAC. The rotation component matches the camera rotation about its
+   optical axis (roll); it is low-frequency/bias-free but noisy and low-rate.
+3. **Kalman fusion** (`RollRateFusionFilter`) — corrects the high bandwidth
+   of the gyro with the bias-free image measurement; state: `[theta
+   (roll), bias (gyro bias)]`. This is the classic problem that "even senior
+   engineers struggle with" in real systems: gyro bias estimation and
+   correct covariance propagation for a consistent fusion of two sensors
+   with different characteristics.
+4. **Trajectory smoothing** (`TranslationTrajectorySmoother`) — suppresses
+   translational jitter outside rotation (visible shift from pitch/yaw,
+   vibration) by low-pass filtering the cumulative trajectory (the classic
+   "trajectory smoothing" technique used by OpenCV videostab / Gyroflow).
+
+Each frame is rotated back by the roll estimate from the fusion filter
+(`warpAffine` + `getRotationMatrix2D`), shifted by the trajectory correction,
+and published.
+
+## Why this fusion?
+
+- Gyro only: precise and fast but drifts over time due to bias.
+- Optical flow only: bias-free but noisy; reliability drops in low-texture
+  scenes (e.g. sky, flat ground), and it is low-rate (it must run on every
+  frame and can lag).
+- Fusion: uses the speed of the gyro and the bias correction of the image —
+  the method used in real gimbal/EIS systems (DJI, GoPro HyperSmooth,
+  Gyroflow).
+
+## A real bug found and fixed: sign (direction) convention conflict
+
+The standalone test made with `scripts/run_demo.sh` (see "How to observe")
+showed on its first run that the stabilization almost did not work (only
+11.6% improvement in roll jitter). Root cause:
+
+- `cv::estimateAffinePartial2D` returns a rotation matrix with the standard
+  math convention (CCW positive): `atan2(M(1,0), M(0,0)) = +theta`.
+- `cv::getRotationMatrix2D` (used in BOTH the render and correction steps)
+  uses the **opposite sign convention**: for `angle=+A` the produced matrix
+  gives `atan2(M(1,0), M(0,0)) = -A`.
+- In its first version, `FrameMotionEstimator` returned `atan2(b, a)`
+  directly without accounting for this difference — so the image-based
+  measurement worked in the **opposite direction** to the gyro/correction.
+  When the Kalman fusion tried to merge two opposite-sign signals that
+  cancel each other, the filter diverged (`gyro_bias_est` went far above
+  the true value (0.01 rad/s), and the estimated roll became independent of
+  the true value).
+- **Fix:** in `frame_motion_estimator.cpp`,
+  `motion.roll_delta_rad = -std::atan2(b, a);` (with a minus sign). The same
+  test after the fix: roll jitter improvement 11.6% → 45.1%, translation
+  jitter improvement 2.8% → 20.5% (medium wind scenario).
+
+This was exactly the kind of bug that "even senior engineers hit" — two
+OpenCV functions use different angle sign conventions, and it is not easy to
+see by reading the code; but a real numeric test (synthetic, compared with a
+known true value) showed it at once. This shows why a real test
+environment/demo is needed (much more valuable than only "the code builds").
+
+## A second real problem found and fixed: wind had no effect in Gazebo
+
+The user reported that after arm and takeoff in real PX4 SITL + Gazebo, the
+wind did not affect the drone at all. Root cause:
+
+- PX4 **loads Gazebo's `WindEffects` system (`gz-sim-wind-effects-system`)
+  into every world automatically** (through
+  `src/modules/simulation/gz_bridge/server.config`, with
+  `GZ_SIM_SERVER_CONFIG_PATH`). The
+  `<wind><linear_velocity>5 2 0</linear_velocity></wind>` in `windy.sdf` is
+  also read correctly.
+- BUT the `WindEffects` system applies the force ONLY to links marked with
+  `<enable_wind>true</enable_wind>`. In PX4's `x500`/`x500_base` vehicle
+  models (`Tools/simulation/gz/models/x500_base/model.sdf`) **no link has
+  `enable_wind`** — confirmed: `grep -rl enable_wind .../models/` returned
+  nothing. Result: the wind force is computed but never applied to the drone.
+- As a reference, Gazebo's own `/usr/share/gz/gz-sim8/worlds/wind.sdf` world
+  was checked — there the `WindEffects` plugin is loaded explicitly and every
+  link to be affected by wind has `<enable_wind>true</enable_wind>`. PX4's
+  `windy.sdf` does not contain this second part (the vehicle side).
+
+**Solution (without touching PX4-Autopilot):** Instead of changing the model
+files (a separate git repository, not changed automatically), the same
+effect (and a more controlled, repeatable wind model for the project) comes
+from **publishing force directly into the running simulation over
+gz-transport** to the already loaded `ApplyLinkWrench` system
+(`gz-sim-apply-link-wrench-system`, also ready in server.config):
+`scripts/inject_wind.py` — publishes `gz.msgs.EntityWrench` messages on the
+`/world/<world>/wrench` topic. Verification: `gz topic -i -t
+/world/windy/wrench` confirmed the publisher/subscriber connection (the
+ApplyLinkWrench system shows as the only subscriber).
+
+```sh
+python3 scripts/inject_wind.py medium   # low | medium | high | m/s
+# When stopped with Ctrl+C the force stops at once (not persistent)
+```
+
+Note: while the drone is ON THE GROUND (disarmed/landed) this force has no
+visible effect because of ground friction — to observe it, arm and take off
+from QGroundControl (or use `scripts/test_env.sh --takeoff`).
+
+## How to observe / try (without PX4 SITL + ROS2 bridge)
+
+A standalone demo runs the **real stabilization classes** (without
+ROS2/rclcpp, only OpenCV+Eigen):
+
+```sh
+./scripts/run_demo.sh low      # ~3 deg / ~4 px amplitude sway
+./scripts/run_demo.sh medium   # ~3-4.5 deg / ~10-15 px (default)
+./scripts/run_demo.sh high     # ~6-9 deg / ~20-30 px
+```
+
+Output (`demo_output/`):
+- `comparison.mp4` — **side-by-side** video of the synthetic shaky (raw)
+  camera image and its stabilized version. The caption shows the true roll
+  angle and the filter estimate on each frame.
+- `metrics.csv` — per-frame true roll, fusion estimate, gyro bias estimate,
+  jitter before/after stabilization (degrees and pixels).
+- RMS jitter summary comparison on stdout.
+
+Synthetic scenario: at time `t`, `roll_true(t)` and `translation_true(t)` are
+the sum of two sinusoids (1.3 Hz "slow gust" + 3.7 Hz "mechanical
+vibration"); the IMU is simulated from the analytic derivative of this
+signal with realistic bias (0.01 rad/s) and noise (std 0.005 rad/s); the
+camera image is a crop of a textured scene rotated and shifted by this
+signal. This is NOT real PX4 SITL data — but it is enough and fast to verify
+the pipeline math and code paths with the real classes.
+
+## Physical assumptions and limitations (must be noted clearly)
+
+- The 2D rotation returned by `estimateAffinePartial2D` matches the camera
+  rotation **about its optical axis (roll)**. Pitch/yaw rotations (for a far
+  scene) look like translation in the image — so we handle them separately
+  with `TranslationTrajectorySmoother`, not as rotation.
+- Which gyro axis matches the camera roll axis depends on the mounting
+  alignment of the IMU and camera. Currently `msg->angular_velocity.z` is
+  used and the camera optical axis is **assumed** to be aligned with the
+  drone body +z axis. On real hardware, verify this assumption or add an
+  axis transform (extrinsic calibration).
+- In very low-texture scenes (if `FrameMotionEstimator` finds < 12 inliers)
+  the image measurement is skipped and only gyro integration is used (drift
+  can build up) — this is normal, expected "graceful degradation".
+
+## ROS2 / Gazebo version and wind test
+
+- Installed environment: **ROS2 Jazzy + Gazebo Harmonic (gz-sim 8.15)**,
+  Ubuntu 24.04. `~/PX4-Autopilot` is already cloned and built with
+  `px4_sitl_default`.
+- User note: "it does not need to be very long-lived; if the project life
+  ends, it should be ready to move to a different ROS2/Gazebo combination."
+  So the `turbulence_stabilization` package depends only on standard ROS2
+  interfaces: `sensor_msgs/msg/Image`, `sensor_msgs/msg/Imu`. There is **no
+  direct dependency** on PX4-specific message types (`px4_msgs`) or
+  Gazebo-specific APIs — the source bridge (ros_gz_bridge, MAVROS, real
+  driver) does not matter.
+- **Wind test (confirmed from PX4 documentation):** the PX4 Gazebo Harmonic
+  integration supports the `PX4_GZ_WORLD` environment variable; PX4's own
+  built-in `windy` world (`Tools/simulation/gz/worlds/windy.sdf`,
+  `<wind><linear_velocity>5 2 0</linear_velocity></wind>`) can be used
+  directly:
+  ```sh
+  PX4_GZ_WORLD=windy make px4_sitl gz_x500
+  # or
+  make px4_sitl gz_x500_windy
+  ```
+- To test different wind speeds, 3 variants based on `windy.sdf` are in this
+  project's `../worlds/` folder: `wind_low.sdf` (~3 m/s), `wind_medium.sdf`
+  (~8.5 m/s), `wind_high.sdf` (~15.8 m/s). For PX4 to find them, add them as
+  symbolic links under `PX4-Autopilot/Tools/simulation/gz/worlds/` (see the
+  instructions in `scripts/run_sitl_gazebo.sh`) — this step **changes the
+  PX4-Autopilot checkout, so it was not done automatically**; run it by hand
+  with user approval.
+- The main test method is now `scripts/test_env.sh` with
+  `worlds/turbulence_test.sdf`: it opens the project world in Gazebo itself,
+  so no symbolic link in PX4-Autopilot is needed.
+
+## Test plan
+
+1. **Unit/offline test:** compare the estimates of `FrameMotionEstimator`
+   and `RollRateFusionFilter` with known true values on a sequence of fixed
+   test images with injected synthetic roll/translation jitter.
+2. **SITL wind test:** while flying at low / medium / high wind, compare the
+   `/turbulence_stabilization_node/roll_jitter_rad` and
+   `/turbulence_stabilization_node/translation_jitter_px` metrics; observe
+   how stabilization quality degrades as wind increases.
+3. **Metric collection:** the `stabilization_logger` node of
+   `stabilization_metrics_py` (Python) writes the jitter metrics with
+   timestamps to CSV.
+
+## Alternatives not used but noted
+
+- A full 3D (quaternion) EKF that also estimates pitch/yaw from the gyro and
+  reprojects with the camera intrinsics (K) (as Gyroflow does): more general
+  but needs camera calibration and more complex math. The roll-only +
+  separate translation smoothing approach is enough and simpler for most
+  wind-induced vibration scenarios; it can be extended with this note if
+  needed.
+- Learning-based stabilization (deep video stabilization): needs a GPU; out
+  of scope for now with a companion computer target.
+
+## Next steps (not done yet, need approval)
+
+- [ ] Fine-tune the Kalman filter covariance/process noise
+      (the demo reached 45%/20% improvement; real EIS systems usually reach
+      higher ratios — experiment with the initial covariance of
+      `RollRateFusionFilter` and the `alpha` value of
+      `TranslationTrajectorySmoother`, see `scripts/run_demo.sh`).
+- [ ] Bridge the Gazebo camera + IMU topics to ROS2 with `ros_gz_bridge`
+      and test the node end to end (required for the real SITL test).
+- [ ] Verify/correct the IMU-camera axis alignment assumption.
+- [ ] Add unit tests (gtest).
+- [ ] **Phase 2 (later):** compensation of camera/transmission latency
+      (time synchronization + prediction based) — outside the scope of this
+      session, to be handled as a separate task.

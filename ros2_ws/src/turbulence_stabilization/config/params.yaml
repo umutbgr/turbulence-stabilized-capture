@@ -1,0 +1,13 @@
+turbulence_stabilization_node:
+  ros__parameters:
+    # config/gz_bridge.yaml bridges the Gazebo camera to this name.
+    # If you use a different bridge/driver, change it here; the node code stays the same.
+    camera_topic: "/camera/image_raw"
+    # config/gz_bridge.yaml bridges the IMU on the drone body (base_link) to this name.
+    imu_topic: "/imu"
+    # Noise variance of the image-based roll measurement (rad^2). It may need
+    # to be increased for low-texture / shaky scenes.
+    vision_measurement_variance_rad2: 0.001
+    # Trajectory smoothing factor for translational jitter.
+    # Lower value = more aggressive jitter suppression, more lag.
+    translation_smoothing_alpha: 0.15
