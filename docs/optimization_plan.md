@@ -264,6 +264,103 @@ restart cleared it, cause not found yet. The gyro sign of the downward
 camera for the stabilization node (`imu_roll_axis z`, sign -1) is from
 geometry and is not verified with data yet.
 
+## Code review and optimization (2026-10-11)
+
+All source files were read and changed where a measurable or clear gain was
+found. Earlier numbers in this file (for example the demo's 20.5%
+translation improvement) were measured with the old code and stay as they
+were.
+
+### Better method: motion measured about the image center
+
+`estimateAffinePartial2D` returns the rotation about the coordinate origin
+(the top-left pixel). A pure roll about the optical axis therefore showed
+up as a large fake translation `(I - R) * center` (about 14 px per degree
+at 1280 px). The translation smoother then "corrected" a translation that
+did not exist, and it fought the roll correction (which rotates about the
+center). `FrameMotionEstimator` now subtracts the image center from the
+points first. Demo (`stabilization_demo`, same synthetic sway):
+
+| | before | after |
+|---|---|---|
+| roll jitter improvement (low/medium/high) | 45.1% | 45.0-45.1% (unchanged) |
+| translation jitter improvement (medium) | 20.5% | 64.2% |
+| true translation jitter, raw (medium) | 8.27 px/frame (included roll) | 4.42 px/frame |
+
+### Node (`turbulence_stabilization_node.cpp`, CMake)
+
+| Problem | Change |
+|---|---|
+| No build type: colcon compiled with no optimization | `CMakeLists.txt` defaults to Release (`-O3 -DNDEBUG`, checked in `flags.make`) |
+| 3 full-frame copies per frame (`toCvCopy`, `toImageMsg`, `publish(const&)`) | `toCvShare` (no copy); `warpAffine` writes directly into the outgoing message; `publish(std::move(unique_ptr))` |
+| LK + corner detection on 1280x960 | tracked at `track_width_px` = 640 (4x fewer pixels); translation scaled back to full-resolution pixels; roll is scale-free |
+| OpenCV started 16 worker threads for short loops (most time spent waking and syncing them) | `opencv_threads` = 4 |
+| Preview: 2 full-frame resizes + `imshow` for every frame | built only at ~15 Hz, before the message is moved away |
+| rgb8 image converted with `COLOR_BGR2GRAY` (red and blue weights swapped) | conversion follows the encoding |
+| IMU callback (250 Hz) compared axis strings | axis index computed once |
+| Kalman `update()` built a temporary matrix; P could become asymmetric in a long run | `P -= K * P.row(0)`, P symmetrized |
+| `geometry_msgs` used but not declared | added to CMake and `package.xml` |
+
+Measurement: the old build (git HEAD) and the new build ran side by side on
+the same camera stream for 30 s (the machine was also training the YOLO
+model, so absolute numbers are inflated, and both nodes received only about
+a third of the camera frames):
+
+| | old | new |
+|---|---|---|
+| CPU | 95% of one core | 42% of one core |
+| CPU per processed frame | 495 ms | 284 ms |
+
+The stabilized frame was compared with the raw frame while the drone stood
+still: encoding and step are equal and the mean difference is 0.00, so the
+zero-copy path writes the correct image.
+
+### Lander (`landing/red_square_lander.py`)
+
+| Problem | Change |
+|---|---|
+| **Oscillation:** the control used the pad offset of an old image (image + YOLO + PX4 delay). With gain 0.6 it became a limit cycle of +-3 m with a period of about 5 s: 36 s in ALIGN at 8 m, 71 s per flight | The pad is stored as a fixed position in the local frame (position at the image time + measured offset, interpolated from a 200-sample history, low-passed). The control uses the CURRENT position. Flight time 71 s -> 27.7 s, no oscillation. The pad is also followed for up to 2 s when it is not visible |
+| **Log tail lost:** `os._exit(0)` skipped the CSV flush; the `LAND` row was missing | flush every second and before exit |
+| The loop ran YOLO again on the same image when it was faster than the camera | `Camera.get_frame()` waits for a NEW frame; the color conversion happens only for used frames |
+| FP32 inference | FP16 on the GPU (`quantize=16`; `half` is deprecated in this ultralytics version) |
+| `res.plot()` copied and drew on the full frame every loop | boxes drawn on the half-size preview at 10 Hz |
+| Pad lock radius had `1280` hard-coded | uses the real image width |
+| Landing wait loop had no timeout | 120 s limit, then an error exit |
+| Heartbeat, setpoint and command threads wrote to one MAVLink connection without a lock | `send_lock` |
+
+### Scripts
+
+- `inject_wind.py`: the loop used a fixed `dt` and `sleep(dt)`, so it ran
+  slower than real time (correlation times and gust length too long). It now
+  uses the real elapsed time and a fixed schedule.
+- `stop_env.sh`: `pkill -f "<name>"` also kills the shell whose command line
+  contains `<name>` (this ended our own shell with exit code 144 twice).
+  The patterns are now bracket expressions (`"[i]nject_wind.py"`).
+- `test_env.sh`: a lock file stops a second start while the first still
+  runs (two overlapping starts had left two ROS bridges).
+- `generate_dataset.py`: multiprocessing (`--workers`) and the soft masks
+  are drawn at 1/4 resolution. 160 images: 28.5 s -> 7.4 s. Each image
+  depends only on (seed, index), so the result is the same for any worker
+  count. The dataset in `landing/dataset` was NOT regenerated (it is the
+  data of the running training; the new generator makes different images
+  than the old one).
+- `stabilization_logger.py`: flush once per second instead of after every
+  row.
+
+### Found but not changed
+
+- **Wind force may be about 5x too weak (to be measured).**
+  `ApplyLinkWrench` applies a non-persistent wrench for one physics step.
+  `inject_wind.py` publishes at 50 Hz and the physics runs at 250 Hz, so
+  the average force would be about 1/5 of the intended one. The presets were
+  tuned by their visible effect, so changing it needs a measurement first
+  (free model + constant force).
+- `scripts/start_env.sh`, `scripts/run_sitl_gazebo.sh` and
+  `worlds/wind_{low,medium,high}.sdf` are the older method that
+  `test_env.sh` replaced. They are documented in the README and kept; they
+  can be removed.
+- `takeoff.py` and the lander both contain MAVLink arm/takeoff code.
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without
@@ -380,6 +477,10 @@ the pipeline math and code paths with the real classes.
       positive with the final model, find the cause of the second-arm denial.
 - [ ] Verify the downward-camera gyro sign (`imu_roll_axis z`, sign -1).
 - [ ] Add real (Gazebo-captured) images to the YOLO dataset.
+- [ ] Measure the real wind force that `inject_wind.py` applies (see "Found
+      but not changed" in the code review section).
+- [ ] Retrain on the dataset from the faster generator when the current
+      training is finished (optional).
 - [ ] **Phase 2 (later):** compensation of camera/transmission latency
       (time synchronization + prediction based) — outside the scope of this
       session, to be handled as a separate task.

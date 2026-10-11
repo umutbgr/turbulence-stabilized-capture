@@ -151,12 +151,19 @@ def main() -> None:
           f"sigma={sigma:.2f} m/s, torque_sigma={torque_sigma:.3f} Nm, "
           f"target={args.model}, topic={topic}. Press Ctrl+C to stop.", flush=True)
 
-    dt = 1.0 / args.rate_hz
+    period = 1.0 / args.rate_hz
     t0 = time.monotonic()
+    t_last = 0.0
+    t_next = period
     t_print = 0.0
     try:
         while True:
             t = time.monotonic() - t0
+            # Real elapsed time: time.sleep() returns late and the publish
+            # takes time, so a fixed dt would run the processes (correlation
+            # times, gust shape) slower than real time.
+            dt = max(t - t_last, 1e-3)
+            t_last = t
             gx, gy = gust.value(t)
             vx = v_mean * math.cos(direction) + turb[0].step(dt) + gx
             vy = v_mean * math.sin(direction) + turb[1].step(dt) + gy
@@ -181,7 +188,9 @@ def main() -> None:
                       f"F=({msg.wrench.force.x:+5.2f},{msg.wrench.force.y:+5.2f},"
                       f"{msg.wrench.force.z:+5.2f}) N  gust={'YES' if (gx or gy) else '-'}",
                       flush=True)
-            time.sleep(dt)
+            # Fixed schedule: a late iteration does not delay the next ones.
+            t_next += period
+            time.sleep(max(t_next - (time.monotonic() - t0), 0.0))
     except KeyboardInterrupt:
         print("\nStopped, wind force removed.")
 

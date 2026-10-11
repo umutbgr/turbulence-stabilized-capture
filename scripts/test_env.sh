@@ -128,6 +128,21 @@ if [ "$WIND_ONLY" = "1" ]; then
   exit 0
 fi
 
+# ---- Only one start at a time ----
+# Two overlapping starts (for example after an interrupted terminal) left two
+# ros_gz_bridge processes running: every image and IMU message arrived twice.
+LOCK_FILE="$RUN_DIR/test_env.lock"
+if [ -f "$LOCK_FILE" ]; then
+  OTHER_PID="$(cat "$LOCK_FILE" 2>/dev/null)"
+  if [ -n "$OTHER_PID" ] && kill -0 "$OTHER_PID" 2>/dev/null \
+     && tr '\0' ' ' < "/proc/$OTHER_PID/cmdline" 2>/dev/null | grep -q "test_env.sh"; then
+    echo "ERROR: another start is still running (PID $OTHER_PID). Wait for it or run --stop."
+    exit 1
+  fi
+fi
+echo $$ > "$LOCK_FILE"
+trap 'rm -f "$LOCK_FILE"' EXIT
+
 # ---- Pre-checks ----
 [ -x "$PX4_BIN" ] || { echo "ERROR: PX4 not built: $PX4_BIN (cd $PX4_DIR && make px4_sitl)"; exit 1; }
 [ -f "$WORLD_FILE" ] || { echo "ERROR: world file missing: $WORLD_FILE"; exit 1; }

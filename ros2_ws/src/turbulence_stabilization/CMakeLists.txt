@@ -1,6 +1,11 @@
 cmake_minimum_required(VERSION 3.8)
 project(turbulence_stabilization)
 
+# Without a build type, colcon builds with no optimization at all.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+
 if(NOT CMAKE_CXX_STANDARD)
   set(CMAKE_CXX_STANDARD 17)
 endif()
@@ -11,6 +16,7 @@ endif()
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
 find_package(sensor_msgs REQUIRED)
+find_package(geometry_msgs REQUIRED)
 find_package(std_msgs REQUIRED)
 find_package(cv_bridge REQUIRED)
 find_package(Eigen3 REQUIRED)
@@ -39,6 +45,7 @@ target_link_libraries(turbulence_stabilization_node
 ament_target_dependencies(turbulence_stabilization_node
   rclcpp
   sensor_msgs
+  geometry_msgs
   std_msgs
   cv_bridge
 )

@@ -470,3 +470,44 @@ written to the log but not shown to the user).
 - **Result (low wind, clean start, epoch-8 model):** takeoff, pad (5, 3)
   locked from 7.6 m (confidence 0.84-0.88), landed at (5.028, 3.025):
   error 3.7 cm, no failsafe.
+
+## 2026-10-11 — Code review: optimizations, one control bug, one measurement idea
+
+Full details and the before/after tables: `docs/optimization_plan.md` →
+"Code review and optimization (2026-10-11)". Summary of what changed:
+
+- **Better method (estimator):** motion is now measured about the image
+  center. Before, a roll showed up as a fake translation (about 14 px per
+  degree at 1280 px). Demo: translation jitter improvement 20.5% → 64.2%,
+  roll improvement unchanged (45%).
+- **Node speed:** Release build (-O3; there was no build type before), no
+  frame copies (toCvShare, warp into the outgoing message, move-publish),
+  tracking at 640 px, 4 OpenCV threads, preview at 15 Hz, rgb8 gray
+  conversion fixed. Side by side with the old build on the same camera
+  stream: 95% → 42% of one core, 495 → 284 ms CPU per processed frame.
+- **Bug: landing oscillation** (+-3 m, 5 s period; 36 s in ALIGN, 71 s per
+  flight). Cause: control on the offset of an old image (delay). Fix: pad
+  stored in the local frame, control on the current position. Flight time
+  71 s → 27.7 s; landed 4.7 cm from the pad center.
+- **Bug: last CSV rows lost** (`LAND` row missing) because of `os._exit`
+  without a flush. Fixed (flush every second and before exit).
+- **Bug: wind injector ran slower than real time** (fixed dt + sleep).
+  Now uses real elapsed time and a fixed schedule.
+- **Bug: `stop_env.sh` could kill its own shell** (exit code 144, seen
+  twice). Patterns are now bracket expressions.
+- **Guard:** `test_env.sh` refuses a second start while one is running (the
+  cause of the two ROS bridges seen earlier).
+- **Lander:** waits for new frames, FP16, lighter preview, MAVLink send
+  lock, landing wait timeout, real image width for the lock radius.
+- **Dataset generator:** `--workers`, soft masks at 1/4 resolution: 160
+  images 28.5 s → 7.4 s, same output for any worker count. The existing
+  dataset was not regenerated (training is using it).
+- **Metrics logger:** flush once per second.
+- **Not changed, to be measured:** the injected wind force may be about 5x
+  too weak (`ApplyLinkWrench` applies a non-persistent wrench for one 4 ms
+  physics step; the injector publishes at 50 Hz). Older scripts/worlds
+  (`start_env.sh`, `run_sitl_gazebo.sh`, `wind_*.sdf`) are kept but can be
+  removed.
+- **Verification:** demo after the change (low/medium/high): roll 45.0-45.1%,
+  translation 63.8-64.3%. Live SITL flight with the new lander: no failsafe,
+  landed at (5.046, 2.992) for a pad at (5, 3).

@@ -43,9 +43,10 @@ void RollRateFusionFilter::update(double vision_cumulative_roll_rad, double meas
   theta_since_reference_ += kalman_gain(0) * innovation;
   bias_ += kalman_gain(1) * innovation;
 
-  Eigen::Matrix2d h = Eigen::Matrix2d::Zero();
-  h(0, 0) = 1.0;
-  covariance_ = (Eigen::Matrix2d::Identity() - kalman_gain * h.row(0)) * covariance_;
+  // P = (I - K H) P with H = [1, 0]: subtract K times the first row of P.
+  covariance_.noalias() -= kalman_gain * covariance_.row(0);
+  // Rounding errors would otherwise make P slightly asymmetric over a long run.
+  covariance_(0, 1) = covariance_(1, 0) = 0.5 * (covariance_(0, 1) + covariance_(1, 0));
 }
 
 }  // namespace turbulence_stabilization

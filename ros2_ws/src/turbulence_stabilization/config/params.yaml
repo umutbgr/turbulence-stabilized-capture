@@ -15,6 +15,12 @@ turbulence_stabilization_node:
     # Noise variance of the image-based roll measurement (rad^2). It may need
     # to be increased for low-texture / shaky scenes.
     vision_measurement_variance_rad2: 0.001
+    # Number of OpenCV worker threads (0 = OpenCV default = all cores).
+    opencv_threads: 4
+    # Motion tracking runs on an image scaled to this width (pixels); 0 = full
+    # resolution. Smaller = faster, less precise. The 1280 px camera is
+    # tracked at 640 px by default.
+    track_width_px: 640
     # Trajectory smoothing factor for translational jitter.
     # Lower value = more aggressive jitter suppression, more lag.
     translation_smoothing_alpha: 0.15

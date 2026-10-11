@@ -35,14 +35,23 @@ FrameMotion FrameMotionEstimator::estimate(
   std::vector<float> err;
   cv::calcOpticalFlowPyrLK(previous_gray, current_gray, prev_pts, curr_pts, status, err);
 
+  // Points are taken relative to the image center. The rotation of
+  // estimateAffinePartial2D is about the coordinate origin, so with pixel
+  // coordinates (origin = top-left corner) a pure roll about the optical
+  // axis appears as a large fake translation of (I - R) * center
+  // (about 14 px for 1 deg at 1280 px). Relative to the center, roll and
+  // translation are measured separately, and the correction (which rotates
+  // about the center) matches.
+  const cv::Point2f center(
+    static_cast<float>(previous_gray.cols) / 2.0f, static_cast<float>(previous_gray.rows) / 2.0f);
   std::vector<cv::Point2f> good_prev;
   std::vector<cv::Point2f> good_curr;
   good_prev.reserve(prev_pts.size());
   good_curr.reserve(prev_pts.size());
   for (size_t i = 0; i < status.size(); ++i) {
     if (status[i]) {
-      good_prev.push_back(prev_pts[i]);
-      good_curr.push_back(curr_pts[i]);
+      good_prev.push_back(prev_pts[i] - center);
+      good_curr.push_back(curr_pts[i] - center);
     }
   }
   if (static_cast<int>(good_prev.size()) < min_inliers_) {

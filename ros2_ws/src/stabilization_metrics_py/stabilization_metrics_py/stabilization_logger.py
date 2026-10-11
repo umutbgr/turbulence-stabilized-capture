@@ -57,11 +57,12 @@ class StabilizationLogger(Node):
             lambda msg: self._on_metric("translation_jitter_px", msg),
             10,
         )
+        # Flush once per second instead of after every row (about 40 rows/s).
+        self._flush_timer = self.create_timer(1.0, self._csv_file.flush)
         self.get_logger().info(f"stabilization_logger started, output: {self._output_csv}")
 
     def _on_metric(self, name: str, msg: Float64) -> None:
         self._writer.writerow([time.time(), name, msg.data])
-        self._csv_file.flush()
 
     def destroy_node(self) -> bool:
         self._csv_file.close()

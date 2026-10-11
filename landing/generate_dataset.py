@@ -14,6 +14,7 @@ Usage:
 """
 import argparse
 import math
+import multiprocessing
 import os
 import random
 
@@ -28,6 +29,18 @@ OTHER_COLORS = [
     (204, 51, 26), (26, 153, 26), (26, 204, 230), (26, 128, 242),
     (77, 77, 77), (240, 240, 240), (153, 26, 128), (180, 105, 255),
 ]
+
+
+def soft_ellipse_mask(center, axes, angle, sigma):
+    """Soft-edged ellipse (0..1). It is drawn and blurred at 1/4 resolution
+    and scaled up: a Gaussian with sigma up to 30 px on the full image was
+    the slowest part of the generator, and the result looks the same."""
+    k = 4
+    mask = np.zeros((H // k, W // k), np.float32)
+    cv2.ellipse(mask, (center[0] // k, center[1] // k), (max(axes[0] // k, 1), max(axes[1] // k, 1)),
+                angle, 0, 360, 1.0, -1)
+    mask = cv2.GaussianBlur(mask, (0, 0), max(sigma / k, 0.5))
+    return cv2.resize(mask, (W, H), interpolation=cv2.INTER_LINEAR)
 
 
 def jitter_color(bgr, amount=25):
@@ -48,9 +61,7 @@ def background():
         c = random.uniform(-40, 40)
         center = (random.randint(0, W), random.randint(0, H))
         axes = (random.randint(10, 200), random.randint(10, 200))
-        mask = np.zeros((H, W), np.float32)
-        cv2.ellipse(mask, center, axes, random.uniform(0, 180), 0, 360, 1.0, -1)
-        mask = cv2.GaussianBlur(mask, (0, 0), random.uniform(5, 30))
+        mask = soft_ellipse_mask(center, axes, random.uniform(0, 180), random.uniform(5, 30))
         img += mask[..., None] * c
     return img
 
@@ -138,11 +149,10 @@ def make_sample():
                                (cx1 - cx0) / W, (cy1 - cy0) / H))
     # Soft shadows (also the drone's own shadow).
     for _ in range(random.randint(0, 2)):
-        mask = np.zeros((H, W), np.float32)
-        cv2.ellipse(mask, (random.randint(0, W), random.randint(0, H)),
-                    (random.randint(15, 120), random.randint(15, 120)),
-                    random.uniform(0, 180), 0, 360, 1.0, -1)
-        mask = cv2.GaussianBlur(mask, (0, 0), random.uniform(2, 15))
+        mask = soft_ellipse_mask(
+            (random.randint(0, W), random.randint(0, H)),
+            (random.randint(15, 120), random.randint(15, 120)),
+            random.uniform(0, 180), random.uniform(2, 15))
         img *= 1 - mask[..., None] * random.uniform(0.2, 0.5)
     # Global brightness, blur, motion blur, noise.
     img *= random.uniform(0.7, 1.25)
@@ -155,26 +165,34 @@ def make_sample():
         rot = cv2.getRotationMatrix2D((k / 2 - 0.5, k / 2 - 0.5), random.uniform(0, 180), 1)
         kernel = cv2.warpAffine(kernel, rot, (k, k))
         img = cv2.filter2D(img, -1, kernel / max(kernel.sum(), 1e-6))
-    img += np.random.normal(0, random.uniform(0, 6), img.shape)
+    img += np.random.standard_normal(img.shape).astype(np.float32) * random.uniform(0, 6)
     return np.clip(img, 0, 255).astype(np.uint8), labels
 
 
-def write_split(out, split, count, seed):
-    random.seed(seed)
-    np.random.seed(seed)
+def write_sample(job):
+    """One image + label file. The random state depends only on (seed, i), so
+    the dataset is the same for any number of worker processes."""
+    img_dir, lbl_dir, seed, i = job
+    random.seed(seed * 1_000_003 + i)
+    np.random.seed((seed * 1_000_003 + i) % 2**32)
+    cv2.setNumThreads(1)  # one process per core; no thread oversubscription
+    img, labels = make_sample()
+    cv2.imwrite(os.path.join(img_dir, f"{i:06d}.jpg"), img,
+                [cv2.IMWRITE_JPEG_QUALITY, random.randint(70, 95)])
+    with open(os.path.join(lbl_dir, f"{i:06d}.txt"), "w") as f:
+        for cx, cy, w, h in labels:
+            f.write(f"0 {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n")
+    return len(labels)
+
+
+def write_split(out, split, count, seed, workers):
     img_dir = os.path.join(out, "images", split)
     lbl_dir = os.path.join(out, "labels", split)
     os.makedirs(img_dir, exist_ok=True)
     os.makedirs(lbl_dir, exist_ok=True)
-    n_boxes = 0
-    for i in range(count):
-        img, labels = make_sample()
-        cv2.imwrite(os.path.join(img_dir, f"{i:06d}.jpg"), img,
-                    [cv2.IMWRITE_JPEG_QUALITY, random.randint(70, 95)])
-        with open(os.path.join(lbl_dir, f"{i:06d}.txt"), "w") as f:
-            for cx, cy, w, h in labels:
-                f.write(f"0 {cx:.6f} {cy:.6f} {w:.6f} {h:.6f}\n")
-        n_boxes += len(labels)
+    jobs = [(img_dir, lbl_dir, seed, i) for i in range(count)]
+    with multiprocessing.Pool(workers) as pool:
+        n_boxes = sum(pool.imap_unordered(write_sample, jobs, chunksize=16))
     print(f"{split}: {count} images, {n_boxes} red squares")
 
 
@@ -183,10 +201,11 @@ def main():
     parser.add_argument("--out", default=os.path.join(os.path.dirname(__file__), "dataset"))
     parser.add_argument("--train", type=int, default=6000)
     parser.add_argument("--val", type=int, default=1000)
+    parser.add_argument("--workers", type=int, default=max(os.cpu_count() - 2, 1))
     args = parser.parse_args()
     out = os.path.abspath(args.out)
-    write_split(out, "train", args.train, seed=1)
-    write_split(out, "val", args.val, seed=2)
+    write_split(out, "train", args.train, seed=1, workers=args.workers)
+    write_split(out, "val", args.val, seed=2, workers=args.workers)
     with open(os.path.join(out, "data.yaml"), "w") as f:
         f.write(f"path: {out}\ntrain: images/train\nval: images/val\nnames:\n  0: red_square\n")
     print(f"Dataset: {out}/data.yaml")
