@@ -1,0 +1,1023 @@
+<sdf version='1.9'>
+  <world name='turbulans_test'>
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type='adiabatic'/>
+    <scene>
+      <grid>false</grid>
+      <ambient>0.4 0.4 0.4 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>true</shadows>
+    </scene>
+    <model name='ground_plane'>
+      <static>true</static>
+      <link name='link'>
+        <collision name='collision'>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>1 1</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode/>
+            </friction>
+            <bounce/>
+            <contact/>
+          </surface>
+        </collision>
+        <visual name='visual'>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
+        <pose>0 0 0 0 -0 0</pose>
+        <inertial>
+          <pose>0 0 0 0 -0 0</pose>
+          <mass>1</mass>
+          <inertia>
+            <ixx>1</ixx>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyy>1</iyy>
+            <iyz>0</iyz>
+            <izz>1</izz>
+          </inertia>
+        </inertial>
+        <enable_wind>true</enable_wind>
+      </link>
+      <pose>0 0 0 0 -0 0</pose>
+      <self_collide>false</self_collide>
+    </model>
+    <light name='sunUTC' type='directional'>
+      <pose>0 0 500 0 -0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1</intensity>
+      <direction>0.001 0.625 -0.78</direction>
+      <diffuse>0.904 0.904 0.904 1</diffuse>
+      <specular>0.271 0.271 0.271 1</specular>
+      <attenuation>
+        <range>2000</range>
+        <linear>0</linear>
+        <constant>1</constant>
+        <quadratic>0</quadratic>
+      </attenuation>
+      <spot>
+        <inner_angle>0</inner_angle>
+        <outer_angle>0</outer_angle>
+        <falloff>0</falloff>
+      </spot>
+    </light>
+    <!-- Ortalama ruzgar gorsel/bilgi amaclidir. x500 modelinde enable_wind
+         olmadigi icin turbulans kuvveti scripts/ruzgar_enjekte.py ile uygulanir. -->
+    <wind>
+      <linear_velocity>0 0 0</linear_velocity>
+    </wind>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+
+    <!-- Goruntu isleme icin hedefler: kameranin (+X) onunde, farkli
+         mesafe/yukseklik/renkte kutular ve direkler. Optical flow icin
+         kose/kenar ozelligi saglar. -->
+    <model name='hedef_1'>
+      <static>true</static>
+      <pose>5.14 -13.93 1.24 0 0 1.15</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.81 0.81 2.48</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.81 0.81 2.48</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_2'>
+      <static>true</static>
+      <pose>5.17 -10.16 0.55 0 0 0.76</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.31 1.31 1.1</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.31 1.31 1.1</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_3'>
+      <static>true</static>
+      <pose>6.89 -5.74 1.83 0 0 1.83</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.23</radius><length>3.67</length></cylinder></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.23</radius><length>3.67</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_4'>
+      <static>true</static>
+      <pose>6.95 -2.91 0.56 0 0 2.7</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.42 1.42 1.12</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.42 1.42 1.12</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_5'>
+      <static>true</static>
+      <pose>6.14 2.12 1.16 0 0 2.14</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.8 0.8 2.31</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.8 0.8 2.31</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_6'>
+      <static>true</static>
+      <pose>5.74 6.10 0.67 0 0 0.2</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.47</radius><length>1.34</length></cylinder></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.47</radius><length>1.34</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_7'>
+      <static>true</static>
+      <pose>5.86 9.63 0.56 0 0 1.84</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.89 0.89 1.11</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.89 0.89 1.11</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_8'>
+      <static>true</static>
+      <pose>6.40 13.49 1.58 0 0 1.8</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.02 1.02 3.16</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.02 1.02 3.16</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_9'>
+      <static>true</static>
+      <pose>9.58 -13.04 1.76 0 0 0.37</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.61</radius><length>3.53</length></cylinder></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.61</radius><length>3.53</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_10'>
+      <static>true</static>
+      <pose>10.87 -10.16 1.49 0 0 3.02</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.66 1.66 2.97</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.66 1.66 2.97</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_11'>
+      <static>true</static>
+      <pose>9.68 -6.30 0.60 0 0 1.56</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.38 1.38 1.2</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.38 1.38 1.2</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_12'>
+      <static>true</static>
+      <pose>10.89 -2.05 2.47 0 0 2.09</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.23</radius><length>4.94</length></cylinder></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.23</radius><length>4.94</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_13'>
+      <static>true</static>
+      <pose>9.57 1.77 0.56 0 0 2.1</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.58 1.58 1.12</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.58 1.58 1.12</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_14'>
+      <static>true</static>
+      <pose>10.22 5.99 0.46 0 0 0.69</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.25 1.25 0.92</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.25 1.25 0.92</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_15'>
+      <static>true</static>
+      <pose>9.78 10.74 1.15 0 0 0.25</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.54</radius><length>2.29</length></cylinder></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.54</radius><length>2.29</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_16'>
+      <static>true</static>
+      <pose>10.64 14.73 1.57 0 0 0.87</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.37 1.37 3.14</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.37 1.37 3.14</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_17'>
+      <static>true</static>
+      <pose>14.92 -14.70 1.48 0 0 0.55</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.1 1.1 2.96</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.1 1.1 2.96</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_18'>
+      <static>true</static>
+      <pose>14.66 -10.64 1.00 0 0 0.89</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.31</radius><length>2.01</length></cylinder></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.31</radius><length>2.01</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_19'>
+      <static>true</static>
+      <pose>14.91 -5.62 0.78 0 0 1.62</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.35 1.35 1.56</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.35 1.35 1.56</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_20'>
+      <static>true</static>
+      <pose>13.91 -1.26 2.00 0 0 2.99</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.55 1.55 4.01</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.55 1.55 4.01</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_21'>
+      <static>true</static>
+      <pose>13.80 1.21 2.17 0 0 1.99</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.46</radius><length>4.34</length></cylinder></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.46</radius><length>4.34</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_22'>
+      <static>true</static>
+      <pose>13.88 5.22 0.56 0 0 1.89</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.69 0.69 1.12</size></box></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.69 0.69 1.12</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_23'>
+      <static>true</static>
+      <pose>13.20 9.73 0.67 0 0 0.08</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.39 1.39 1.33</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.39 1.39 1.33</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_24'>
+      <static>true</static>
+      <pose>14.27 14.91 2.67 0 0 1.89</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.49</radius><length>5.35</length></cylinder></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.49</radius><length>5.35</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_25'>
+      <static>true</static>
+      <pose>18.99 -14.07 1.64 0 0 1.52</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.76 0.76 3.27</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.76 0.76 3.27</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_26'>
+      <static>true</static>
+      <pose>18.48 -10.04 0.62 0 0 2.17</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.74 0.74 1.25</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.74 0.74 1.25</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_27'>
+      <static>true</static>
+      <pose>17.72 -5.62 1.74 0 0 2.87</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.30</radius><length>3.48</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.30</radius><length>3.48</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_28'>
+      <static>true</static>
+      <pose>18.39 -2.48 2.37 0 0 1.15</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.02 1.02 4.74</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.02 1.02 4.74</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_29'>
+      <static>true</static>
+      <pose>18.08 2.01 0.83 0 0 2.0</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.68 1.68 1.67</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.68 1.68 1.67</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_30'>
+      <static>true</static>
+      <pose>18.61 6.64 2.00 0 0 2.32</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.57</radius><length>3.99</length></cylinder></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.57</radius><length>3.99</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_31'>
+      <static>true</static>
+      <pose>18.46 10.98 0.99 0 0 2.48</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.32 1.32 1.98</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.32 1.32 1.98</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_32'>
+      <static>true</static>
+      <pose>17.89 14.87 1.63 0 0 3.1</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.87 0.87 3.26</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.87 0.87 3.26</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_33'>
+      <static>true</static>
+      <pose>21.20 -14.06 2.88 0 0 1.06</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.37</radius><length>5.77</length></cylinder></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.37</radius><length>5.77</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_34'>
+      <static>true</static>
+      <pose>21.96 -9.69 1.66 0 0 2.51</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.98 1.98 3.31</size></box></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.98 1.98 3.31</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_35'>
+      <static>true</static>
+      <pose>22.56 -5.50 0.62 0 0 1.5</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.52 1.52 1.24</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.52 1.52 1.24</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_36'>
+      <static>true</static>
+      <pose>21.17 -1.11 0.86 0 0 2.27</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.57</radius><length>1.73</length></cylinder></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.57</radius><length>1.73</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_37'>
+      <static>true</static>
+      <pose>22.45 1.34 1.60 0 0 0.4</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.64 1.64 3.21</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.64 1.64 3.21</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_38'>
+      <static>true</static>
+      <pose>22.22 6.19 0.80 0 0 1.49</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.87 1.87 1.59</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.87 1.87 1.59</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_39'>
+      <static>true</static>
+      <pose>21.26 9.03 2.83 0 0 3.05</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.27</radius><length>5.67</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.27</radius><length>5.67</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_40'>
+      <static>true</static>
+      <pose>21.87 14.74 2.09 0 0 2.59</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.34 1.34 4.18</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.34 1.34 4.18</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_41'>
+      <static>true</static>
+      <pose>26.00 -13.47 0.95 0 0 1.02</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.95 0.95 1.9</size></box></geometry>
+          <material><ambient>0.9 0.4 0.0 1</ambient><diffuse>0.9 0.4 0.0 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.95 0.95 1.9</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_42'>
+      <static>true</static>
+      <pose>26.82 -10.29 1.81 0 0 1.44</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.59</radius><length>3.63</length></cylinder></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.59</radius><length>3.63</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_43'>
+      <static>true</static>
+      <pose>26.65 -5.24 1.92 0 0 0.41</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.87 1.87 3.83</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.87 1.87 3.83</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_44'>
+      <static>true</static>
+      <pose>26.55 -1.78 0.80 0 0 2.44</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.31 1.31 1.59</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.31 1.31 1.59</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_45'>
+      <static>true</static>
+      <pose>26.11 1.65 0.79 0 0 1.63</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.27</radius><length>1.58</length></cylinder></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.27</radius><length>1.58</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_46'>
+      <static>true</static>
+      <pose>26.77 5.11 1.84 0 0 0.6</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.7 1.7 3.69</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.7 1.7 3.69</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_47'>
+      <static>true</static>
+      <pose>26.12 10.52 0.51 0 0 2.87</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.74 0.74 1.02</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.74 0.74 1.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_48'>
+      <static>true</static>
+      <pose>26.21 13.40 1.55 0 0 0.87</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.49</radius><length>3.1</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.49</radius><length>3.1</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_49'>
+      <static>true</static>
+      <pose>30.88 -13.60 1.72 0 0 2.75</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.73 1.73 3.44</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.73 1.73 3.44</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_50'>
+      <static>true</static>
+      <pose>30.79 -10.59 2.85 0 0 1.41</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.96 0.96 5.7</size></box></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.96 0.96 5.7</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_51'>
+      <static>true</static>
+      <pose>29.15 -6.52 1.49 0 0 0.23</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.38</radius><length>2.97</length></cylinder></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.38</radius><length>2.97</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_52'>
+      <static>true</static>
+      <pose>30.88 -1.71 2.14 0 0 1.15</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.7 1.7 4.28</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.7 1.7 4.28</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_53'>
+      <static>true</static>
+      <pose>29.44 2.91 1.06 0 0 1.25</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.79 0.79 2.12</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.79 0.79 2.12</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_54'>
+      <static>true</static>
+      <pose>29.32 5.86 1.67 0 0 1.62</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.66</radius><length>3.33</length></cylinder></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.66</radius><length>3.33</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_55'>
+      <static>true</static>
+      <pose>29.18 9.73 1.28 0 0 1.06</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.87 0.87 2.56</size></box></geometry>
+          <material><ambient>0.5 0.1 0.6 1</ambient><diffuse>0.5 0.1 0.6 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.87 0.87 2.56</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_56'>
+      <static>true</static>
+      <pose>29.66 14.25 1.59 0 0 1.61</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.58 1.58 3.19</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.58 1.58 3.19</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_57'>
+      <static>true</static>
+      <pose>34.94 -14.79 0.56 0 0 0.83</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.66</radius><length>1.13</length></cylinder></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.66</radius><length>1.13</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_58'>
+      <static>true</static>
+      <pose>34.51 -9.36 0.51 0 0 2.67</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.69 1.69 1.01</size></box></geometry>
+          <material><ambient>0.9 0.4 0.0 1</ambient><diffuse>0.9 0.4 0.0 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.69 1.69 1.01</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_59'>
+      <static>true</static>
+      <pose>33.30 -5.16 2.16 0 0 1.79</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.92 1.92 4.32</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.92 1.92 4.32</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_60'>
+      <static>true</static>
+      <pose>34.60 -2.63 2.22 0 0 2.81</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.24</radius><length>4.44</length></cylinder></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.24</radius><length>4.44</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_61'>
+      <static>true</static>
+      <pose>34.60 1.17 1.10 0 0 2.69</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.62 0.62 2.2</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.62 0.62 2.2</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_62'>
+      <static>true</static>
+      <pose>33.02 6.99 0.57 0 0 1.31</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.81 1.81 1.15</size></box></geometry>
+          <material><ambient>0.95 0.95 0.95 1</ambient><diffuse>0.95 0.95 0.95 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.81 1.81 1.15</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_63'>
+      <static>true</static>
+      <pose>34.05 9.48 2.78 0 0 0.34</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.49</radius><length>5.56</length></cylinder></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.49</radius><length>5.56</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_64'>
+      <static>true</static>
+      <pose>34.86 14.26 0.82 0 0 1.67</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.67 0.67 1.64</size></box></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.67 0.67 1.64</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_65'>
+      <static>true</static>
+      <pose>37.54 -13.39 0.94 0 0 3.12</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.22 1.22 1.87</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.22 1.22 1.87</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_66'>
+      <static>true</static>
+      <pose>38.10 -10.62 0.49 0 0 1.49</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.21</radius><length>0.99</length></cylinder></geometry>
+          <material><ambient>0.15 0.15 0.15 1</ambient><diffuse>0.15 0.15 0.15 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.21</radius><length>0.99</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_67'>
+      <static>true</static>
+      <pose>38.31 -5.91 2.83 0 0 2.79</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>0.75 0.75 5.66</size></box></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>0.75 0.75 5.66</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_68'>
+      <static>true</static>
+      <pose>38.96 -2.31 2.92 0 0 2.61</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.03 1.03 5.85</size></box></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.03 1.03 5.85</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_69'>
+      <static>true</static>
+      <pose>38.98 2.96 2.23 0 0 2.63</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.50</radius><length>4.47</length></cylinder></geometry>
+          <material><ambient>0.1 0.7 0.7 1</ambient><diffuse>0.1 0.7 0.7 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.50</radius><length>4.47</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_70'>
+      <static>true</static>
+      <pose>37.86 5.11 0.43 0 0 2.09</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.48 1.48 0.87</size></box></geometry>
+          <material><ambient>0.9 0.4 0.0 1</ambient><diffuse>0.9 0.4 0.0 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.48 1.48 0.87</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_71'>
+      <static>true</static>
+      <pose>38.20 10.39 1.39 0 0 0.14</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.31 1.31 2.78</size></box></geometry>
+          <material><ambient>0.9 0.4 0.0 1</ambient><diffuse>0.9 0.4 0.0 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.31 1.31 2.78</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='hedef_72'>
+      <static>true</static>
+      <pose>37.53 14.92 0.88 0 0 3.05</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.33</radius><length>1.76</length></cylinder></geometry>
+          <material><ambient>0.8 0.1 0.1 1</ambient><diffuse>0.8 0.1 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.33</radius><length>1.76</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='karo_-2_-6'><static>true</static><pose>-8 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_-4'><static>true</static><pose>-8 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_-2'><static>true</static><pose>-8 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_0'><static>true</static><pose>-8 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_2'><static>true</static><pose>-8 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_4'><static>true</static><pose>-8 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-2_6'><static>true</static><pose>-8 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_-5'><static>true</static><pose>-4 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_-3'><static>true</static><pose>-4 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_-1'><static>true</static><pose>-4 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_1'><static>true</static><pose>-4 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_3'><static>true</static><pose>-4 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_-1_5'><static>true</static><pose>-4 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_-6'><static>true</static><pose>0 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_-4'><static>true</static><pose>0 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_-2'><static>true</static><pose>0 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_0'><static>true</static><pose>0 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_2'><static>true</static><pose>0 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_4'><static>true</static><pose>0 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_0_6'><static>true</static><pose>0 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_-5'><static>true</static><pose>4 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_-3'><static>true</static><pose>4 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_-1'><static>true</static><pose>4 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_1'><static>true</static><pose>4 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_3'><static>true</static><pose>4 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_1_5'><static>true</static><pose>4 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_-6'><static>true</static><pose>8 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_-4'><static>true</static><pose>8 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_-2'><static>true</static><pose>8 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_0'><static>true</static><pose>8 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_2'><static>true</static><pose>8 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_4'><static>true</static><pose>8 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_2_6'><static>true</static><pose>8 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_-5'><static>true</static><pose>12 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_-3'><static>true</static><pose>12 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_-1'><static>true</static><pose>12 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_1'><static>true</static><pose>12 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_3'><static>true</static><pose>12 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_3_5'><static>true</static><pose>12 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_-6'><static>true</static><pose>16 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_-4'><static>true</static><pose>16 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_-2'><static>true</static><pose>16 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_0'><static>true</static><pose>16 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_2'><static>true</static><pose>16 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_4'><static>true</static><pose>16 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_4_6'><static>true</static><pose>16 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_-5'><static>true</static><pose>20 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_-3'><static>true</static><pose>20 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_-1'><static>true</static><pose>20 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_1'><static>true</static><pose>20 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_3'><static>true</static><pose>20 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_5_5'><static>true</static><pose>20 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_-6'><static>true</static><pose>24 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_-4'><static>true</static><pose>24 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_-2'><static>true</static><pose>24 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_0'><static>true</static><pose>24 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_2'><static>true</static><pose>24 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_4'><static>true</static><pose>24 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_6_6'><static>true</static><pose>24 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_-5'><static>true</static><pose>28 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_-3'><static>true</static><pose>28 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_-1'><static>true</static><pose>28 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_1'><static>true</static><pose>28 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_3'><static>true</static><pose>28 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_7_5'><static>true</static><pose>28 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_-6'><static>true</static><pose>32 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_-4'><static>true</static><pose>32 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_-2'><static>true</static><pose>32 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_0'><static>true</static><pose>32 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_2'><static>true</static><pose>32 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_4'><static>true</static><pose>32 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_8_6'><static>true</static><pose>32 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_-5'><static>true</static><pose>36 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_-3'><static>true</static><pose>36 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_-1'><static>true</static><pose>36 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_1'><static>true</static><pose>36 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_3'><static>true</static><pose>36 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_9_5'><static>true</static><pose>36 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_-6'><static>true</static><pose>40 -24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_-4'><static>true</static><pose>40 -16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_-2'><static>true</static><pose>40 -8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_0'><static>true</static><pose>40 0 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_2'><static>true</static><pose>40 8 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_4'><static>true</static><pose>40 16 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_10_6'><static>true</static><pose>40 24 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_-5'><static>true</static><pose>44 -20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_-3'><static>true</static><pose>44 -12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_-1'><static>true</static><pose>44 -4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_1'><static>true</static><pose>44 4 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_3'><static>true</static><pose>44 12 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+    <model name='karo_11_5'><static>true</static><pose>44 20 0.005 0 0 0</pose>
+      <link name='link'><visual name='v'><geometry><box><size>4 4 0.01</size></box></geometry>
+        <material><ambient>0.25 0.25 0.25 1</ambient><diffuse>0.25 0.25 0.25 1</diffuse></material></visual></link></model>
+  </world>
+</sdf>
