@@ -22,3 +22,12 @@ turbulence_stabilization_node:
     # so slow drift of the fused roll does not rotate the image.
     # Lower value = more aggressive jitter suppression, more lag.
     roll_smoothing_alpha: 0.15
+    # true = keep the horizon level: the accelerometer gravity vector gives
+    # a drift-free absolute roll (complementary filter with the fused roll).
+    # false = correct only roll jitter (roll_smoothing_alpha).
+    level_horizon: true
+    # Time constant of the accelerometer correction (s). Larger = less
+    # effect of wind accelerations, slower drift correction.
+    horizon_time_constant_s: 3.0
+    # Accelerometer samples with |a| outside g*(1 +/- tolerance) are skipped.
+    horizon_accel_tolerance: 0.15

@@ -172,9 +172,36 @@ followed; fast sway is removed. Live check (120 s, medium wind): the
 rotation between raw and stabilized images stays around 0° (mean within
 ±0.03°, max about 1.2°) and does not grow.
 
-Limit: this does not give an absolute horizon. For a level horizon, use an
-absolute roll reference (accelerometer gravity vector or the PX4 attitude
-estimate) as an extra measurement.
+This mode alone does not give an absolute horizon. It is still available
+with `level_horizon: false`. The next section adds the absolute horizon.
+
+## Level horizon with the accelerometer (`level_horizon`, default on)
+
+The accelerometer measures the gravity vector, so it gives an absolute,
+drift-free roll: `accel_roll = atan2(a_y, a_z)` for the x axis
+(`atan2(-a_x, a_z)` for y; not possible for z). But one sample is a poor
+roll measurement on a multirotor: the thrust is along body z, so wind and
+manoeuvre accelerations hide the tilt. In SITL the correlation of the raw
+accel roll with the true roll was only 0.17.
+
+So a complementary filter is used:
+`horizon_roll = fused_roll + offset`, and only the offset follows the
+accelerometer slowly: `offset += k * (accel_roll - horizon_roll)`,
+`k = dt / (horizon_time_constant_s + dt)` (default 3 s). Fast sway comes
+from the gyro/vision fusion; the slow level comes from gravity. Samples with
+`| |a| - g | > horizon_accel_tolerance * g` (default 0.15) are skipped. The
+image is rotated by `-horizon_roll`, which removes the sway and keeps the
+horizon level. The node publishes `~/horizon_roll_rad`.
+
+Live check (SITL, medium wind, 120 s), against the true roll from the
+Gazebo IMU orientation: correlation 0.89, error RMS 0.24°–0.37° per 20 s
+window, error mean within ±0.19°, no growth over time. True roll std was
+0.67°.
+
+Limits: a long, steady lateral acceleration (for example a long turn) tilts
+the estimated horizon. Increase `horizon_time_constant_s` if this happens.
+The PX4 attitude estimate (EKF2) would be a better absolute reference on a
+real drone, because it also models these effects.
 
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 

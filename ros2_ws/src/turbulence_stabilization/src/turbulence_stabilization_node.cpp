@@ -40,8 +40,16 @@ public:
     imu_roll_sign_ = declare_parameter<double>("imu_roll_sign", 1.0);
     display_ = declare_parameter<bool>("display", false);
     roll_smoothing_alpha_ = declare_parameter<double>("roll_smoothing_alpha", 0.15);
+    level_horizon_ = declare_parameter<bool>("level_horizon", true);
+    horizon_time_constant_s_ = declare_parameter<double>("horizon_time_constant_s", 3.0);
+    horizon_accel_tolerance_ = declare_parameter<double>("horizon_accel_tolerance", 0.15);
     if (imu_roll_axis_ != "x" && imu_roll_axis_ != "y" && imu_roll_axis_ != "z") {
       throw std::invalid_argument("imu_roll_axis must be x, y or z");
+    }
+    if (level_horizon_ && imu_roll_axis_ == "z") {
+      RCLCPP_WARN(
+        get_logger(), "level_horizon needs gravity across the roll axis; disabled for axis z");
+      level_horizon_ = false;
     }
 
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
@@ -57,6 +65,7 @@ public:
     roll_jitter_pub_ = create_publisher<std_msgs::msg::Float64>("~/roll_jitter_rad", 10);
     translation_jitter_pub_ = create_publisher<std_msgs::msg::Float64>(
       "~/translation_jitter_px", 10);
+    horizon_roll_pub_ = create_publisher<std_msgs::msg::Float64>("~/horizon_roll_rad", 10);
 
     RCLCPP_INFO(
       get_logger(), "turbulence_stabilization_node started (camera=%s, imu=%s, roll axis=%s%s)",
@@ -76,8 +85,36 @@ private:
       const auto & w = msg->angular_velocity;
       const double rate = imu_roll_axis_ == "x" ? w.x : (imu_roll_axis_ == "y" ? w.y : w.z);
       roll_filter_.predict(imu_roll_sign_ * rate, dt);
+      if (level_horizon_) {
+        update_horizon_offset(msg->linear_acceleration, dt);
+      }
     }
     last_imu_stamp_ = stamp;
+  }
+
+  /// Complementary filter for the absolute roll: the fused roll gives the
+  /// fast part, the accelerometer gravity vector gives the slow, drift-free
+  /// part. Only the offset between the two is low-pass filtered, so sway
+  /// is still tracked at gyro rate.
+  void update_horizon_offset(const geometry_msgs::msg::Vector3 & a, double dt)
+  {
+    // Skip samples where the drone is accelerating: then the accelerometer
+    // does not show gravity only.
+    const double norm = std::sqrt(a.x * a.x + a.y * a.y + a.z * a.z);
+    if (std::abs(norm - kGravity) > horizon_accel_tolerance_ * kGravity) {
+      return;
+    }
+    // Gravity in body axes after a rotation phi about x: (0, g sin, g cos);
+    // after a rotation about y: (-g sin, 0, g cos).
+    const double accel_roll = imu_roll_sign_ *
+      (imu_roll_axis_ == "x" ? std::atan2(a.y, a.z) : std::atan2(-a.x, a.z));
+    const double fused_roll = roll_filter_.accumulated_roll_rad();
+    if (!horizon_offset_rad_.has_value()) {
+      horizon_offset_rad_ = accel_roll - fused_roll;
+      return;
+    }
+    const double k = dt / (horizon_time_constant_s_ + dt);
+    *horizon_offset_rad_ += k * (accel_roll - (fused_roll + *horizon_offset_rad_));
   }
 
   void on_image(const sensor_msgs::msg::Image::SharedPtr msg)
@@ -123,7 +160,16 @@ private:
       smoothed_roll_rad_ =
         roll_smoothing_alpha_ * roll + (1.0 - roll_smoothing_alpha_) * *smoothed_roll_rad_;
     }
-    const double roll_correction_rad = *smoothed_roll_rad_ - roll;
+    double roll_correction_rad = *smoothed_roll_rad_ - roll;
+    // With level_horizon, rotate by the full absolute roll instead: this
+    // removes the sway and also keeps the horizon level, without drift.
+    if (level_horizon_ && horizon_offset_rad_.has_value()) {
+      const double horizon_roll = roll + *horizon_offset_rad_;
+      roll_correction_rad = -horizon_roll;
+      std_msgs::msg::Float64 horizon_msg;
+      horizon_msg.data = horizon_roll;
+      horizon_roll_pub_->publish(horizon_msg);
+    }
     const cv::Point2f center(
       static_cast<float>(cv_ptr->image.cols) / 2.0f,
       static_cast<float>(cv_ptr->image.rows) / 2.0f);
@@ -192,12 +238,17 @@ private:
   double imu_roll_sign_;
   bool display_;
   double roll_smoothing_alpha_;
+  bool level_horizon_;
+  double horizon_time_constant_s_;
+  double horizon_accel_tolerance_;
+  static constexpr double kGravity = 9.80665;
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr stabilized_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr roll_jitter_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr translation_jitter_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr horizon_roll_pub_;
 
   RollRateFusionFilter roll_filter_;
   FrameMotionEstimator motion_estimator_;
@@ -207,6 +258,7 @@ private:
   std::optional<double> last_imu_stamp_;
   double vision_cumulative_roll_rad_ = 0.0;
   std::optional<double> smoothed_roll_rad_;
+  std::optional<double> horizon_offset_rad_;
 };
 
 }  // namespace turbulence_stabilization

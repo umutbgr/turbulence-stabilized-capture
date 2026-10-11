@@ -406,3 +406,21 @@ written to the log but not shown to the user).
   and the stabilized image, measured with LK + RANSAC, per 20 s window:
   mean between -0.022° and +0.013°, max |rotation| 0.85°–1.17°. No growth
   over time.
+
+## 2026-10-11 — Level horizon with the accelerometer
+
+- **Request:** keep the horizon level, using the accelerometer.
+- **Change (`turbulence_stabilization_node.cpp`, `params.yaml`):** new
+  parameters `level_horizon` (default true), `horizon_time_constant_s` (3 s)
+  and `horizon_accel_tolerance` (0.15). A complementary filter adds a slow
+  offset to the fused roll so that it follows the accelerometer roll
+  `atan2(a_y, a_z)`. The image is rotated by the full absolute roll. New
+  topic `~/horizon_roll_rad`. With `level_horizon: false` the node uses the
+  jitter-only mode of the previous entry.
+- **Finding:** the raw accelerometer roll is a poor measurement in flight
+  (correlation 0.17 with the true roll), because a multirotor's thrust is
+  along body z. Only its slow average is useful, so the time constant is
+  long.
+- **Verification (live SITL, medium wind, 120 s, against the Gazebo IMU
+  orientation as ground truth):** correlation 0.89, error RMS 0.24°–0.37°
+  per 20 s window, error mean within ±0.19°, no drift.
