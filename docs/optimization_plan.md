@@ -203,6 +203,67 @@ the estimated horizon. Increase `horizon_time_constant_s` if this happens.
 The PX4 attitude estimate (EKF2) would be a better absolute reference on a
 real drone, because it also models these effects.
 
+## Red square landing with YOLO (added 2026-10-11)
+
+Goal: the drone finds a red square on the ground and lands on it. Only
+the shape AND the color together make a target: red circles, triangles and
+rectangles, and squares of other colors must be ignored.
+
+- **World:** `worlds/landing_test.sdf` - three 1.2 m red square pads at
+  (5, 3), (-6, 5), (6, -5) and nine distractors.
+- **Drone:** `gz_x500_mono_cam_down` (camera pitched 90 deg down). Image up
+  = body forward, image right = body right (verified in SITL: the three
+  pads appear where the world file puts them).
+- **Dataset:** `landing/generate_dataset.py`, synthetic, auto-labeled:
+  grey ground with patches, shadows, light gradients; pinhole projection
+  with the SITL camera FOV, altitude 1.2-12 m, camera tilt (sway), blur,
+  motion blur, noise, JPEG. 6000 train / 1000 val images. Distractor colors
+  that are close to red (dark red, red-orange) were removed: they made
+  labels ambiguous.
+- **Model:** YOLO11n, 640 px, 1 class, small hue augmentation (color is the
+  key feature). Training on the RTX 4050 laptop GPU (batch 16; 32 ran out of
+  memory). mAP50 on the synthetic val set: 0.907 after epoch 1, 0.989 after
+  epoch 8.
+- **Lander:** `landing/red_square_lander.py` - takeoff to 8 m, offboard
+  velocity control. Pixel offset of the box center -> ground offset in
+  meters (`alt * tan(hfov/2)`), P control (0.6 1/s, max 2 m/s), descend
+  only while centered, PX4 LAND below 1 m.
+
+Problems found in the first SITL flights and their fixes:
+
+1. **Offboard lost -> failsafe RTL.** One YOLO inference took 2.6 s (the GPU
+   was shared with training and Gazebo). The control loop sent no setpoint,
+   PX4 left offboard and started RTL, and the drone fell from 7.7 m to
+   1.9 m. Fix: setpoints are sent from their own 20 Hz thread; a command
+   older than 0.5 s becomes a hover. The model is also warmed up (first
+   CUDA inference) before the drone is under control.
+2. **Pad lost near the ground -> sideways search at 0.9 m.** Below ~1 m the
+   pad fills the image and is not detected. Fix: if the pad was centered in
+   the last 3 s and the drone is below `land_alt + 0.7 m`, land. If the pad
+   is lost below the search altitude, climb straight up first (`CLIMB`)
+   and fly the search pattern only at search altitude.
+3. **Up-and-down oscillation at 2.5-3.5 m.** With the epoch-1 model the
+   confidence of the locked pad was 0.55-0.61, just above the 0.55
+   threshold, and it dropped below the threshold during the descent. Fix:
+   hysteresis - a new pad needs 0.55, the locked pad is kept down to 0.30.
+   With the epoch-8 model the confidence was 0.84-0.88.
+4. **The lander process did not exit** after the landing (rclpy spin thread
+   / OpenCV window). It kept the MAVLink port, so the next run could not
+   arm. Fix: `os._exit(0)` at the end; `stop_env.sh` also uses `kill -9`
+   for the lander.
+5. **A red triangle was detected as a square** by the epoch-1 model
+   (confidence 0.32-0.51). The acquire threshold (0.55) blocks it; the
+   later model must be checked on live frames again.
+
+Result (low wind, 2026-10-11): takeoff from home, pad at (5, 3) locked from
+7.6 m, landed at (5.028, 3.025): error 3.7 cm. No failsafe.
+
+Open points: PX4 denied a second arm after a landing ("Resolve system
+health failures first", health_report arming error bit 20 "system"); a full
+restart cleared it, cause not found yet. The gyro sign of the downward
+camera for the stabilization node (`imu_roll_axis z`, sign -1) is from
+geometry and is not verified with data yet.
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without
@@ -315,6 +376,10 @@ the pipeline math and code paths with the real classes.
       jitter at low / medium / high wind).
 - [x] Verify/correct the IMU-camera axis alignment (done 2026-10-11: axis x, sign +1).
 - [ ] Add unit tests (gtest).
+- [ ] Landing: test at medium/high wind, re-check the triangle false
+      positive with the final model, find the cause of the second-arm denial.
+- [ ] Verify the downward-camera gyro sign (`imu_roll_axis z`, sign -1).
+- [ ] Add real (Gazebo-captured) images to the YOLO dataset.
 - [ ] **Phase 2 (later):** compensation of camera/transmission latency
       (time synchronization + prediction based) — outside the scope of this
       session, to be handled as a separate task.

@@ -1,0 +1,219 @@
+<sdf version='1.9'>
+  <world name='landing_test'>
+    <physics type="ode">
+      <max_step_size>0.004</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+      <real_time_update_rate>250</real_time_update_rate>
+    </physics>
+    <gravity>0 0 -9.8</gravity>
+    <magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
+    <atmosphere type='adiabatic'/>
+    <scene>
+      <grid>false</grid>
+      <ambient>0.4 0.4 0.4 1</ambient>
+      <background>0.7 0.7 0.7 1</background>
+      <shadows>true</shadows>
+    </scene>
+    <model name='ground_plane'>
+      <static>true</static>
+      <link name='link'>
+        <collision name='collision'>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>1 1</size>
+            </plane>
+          </geometry>
+          <surface>
+            <friction>
+              <ode/>
+            </friction>
+            <bounce/>
+            <contact/>
+          </surface>
+        </collision>
+        <visual name='visual'>
+          <geometry>
+            <plane>
+              <normal>0 0 1</normal>
+              <size>100 100</size>
+            </plane>
+          </geometry>
+          <material>
+            <ambient>0.8 0.8 0.8 1</ambient>
+            <diffuse>0.8 0.8 0.8 1</diffuse>
+            <specular>0.8 0.8 0.8 1</specular>
+          </material>
+        </visual>
+        <pose>0 0 0 0 -0 0</pose>
+        <inertial>
+          <pose>0 0 0 0 -0 0</pose>
+          <mass>1</mass>
+          <inertia>
+            <ixx>1</ixx>
+            <ixy>0</ixy>
+            <ixz>0</ixz>
+            <iyy>1</iyy>
+            <iyz>0</iyz>
+            <izz>1</izz>
+          </inertia>
+        </inertial>
+        <enable_wind>true</enable_wind>
+      </link>
+      <pose>0 0 0 0 -0 0</pose>
+      <self_collide>false</self_collide>
+    </model>
+    <light name='sunUTC' type='directional'>
+      <pose>0 0 500 0 -0 0</pose>
+      <cast_shadows>true</cast_shadows>
+      <intensity>1</intensity>
+      <direction>0.001 0.625 -0.78</direction>
+      <diffuse>0.904 0.904 0.904 1</diffuse>
+      <specular>0.271 0.271 0.271 1</specular>
+      <attenuation>
+        <range>2000</range>
+        <linear>0</linear>
+        <constant>1</constant>
+        <quadratic>0</quadratic>
+      </attenuation>
+      <spot>
+        <inner_angle>0</inner_angle>
+        <outer_angle>0</outer_angle>
+        <falloff>0</falloff>
+      </spot>
+    </light>
+    <!-- The mean wind here is for display/information only. The x500 model has
+         no enable_wind, so scripts/inject_wind.py applies the turbulence force. -->
+    <wind>
+      <linear_velocity>0 0 0</linear_velocity>
+    </wind>
+    <spherical_coordinates>
+      <surface_model>EARTH_WGS84</surface_model>
+      <world_frame_orientation>ENU</world_frame_orientation>
+      <latitude_deg>47.397971057728974</latitude_deg>
+      <longitude_deg>8.546163739800146</longitude_deg>
+      <elevation>0</elevation>
+    </spherical_coordinates>
+
+    <!-- Landing test: red square pads (1.2 m) are the landing targets.
+         The other shapes are distractors for the detector: red circles,
+         triangles and a rectangle, and squares of other colors. -->
+    <model name='red_square_1'>
+      <static>true</static>
+      <pose>5 3 0.01 0 0 0.3</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='red_square_2'>
+      <static>true</static>
+      <pose>-6 5 0.01 0 0 1.1</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='red_square_3'>
+      <static>true</static>
+      <pose>6 -5 0.01 0 0 0.0</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='red_circle_1'>
+      <static>true</static>
+      <pose>-4 -4 0.01 0 0 0</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.6</radius><length>0.02</length></cylinder></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.6</radius><length>0.02</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='red_circle_2'>
+      <static>true</static>
+      <pose>9 2 0.01 0 0 0</pose>
+      <link name='link'>
+        <visual name='v'><geometry><cylinder><radius>0.5</radius><length>0.02</length></cylinder></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><cylinder><radius>0.5</radius><length>0.02</length></cylinder></geometry></collision>
+      </link>
+    </model>
+    <model name='red_triangle_1'>
+      <static>true</static>
+      <pose>2 -6 0.0 0 0 0.5</pose>
+      <link name='link'>
+        <visual name='v'><geometry><polyline><point>0.7 -0.6</point><point>0.7 0.6</point><point>-0.7 0</point><height>0.02</height></polyline></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><polyline><point>0.7 -0.6</point><point>0.7 0.6</point><point>-0.7 0</point><height>0.02</height></polyline></geometry></collision>
+      </link>
+    </model>
+    <model name='red_triangle_2'>
+      <static>true</static>
+      <pose>-8 -1 0.0 0 0 2.0</pose>
+      <link name='link'>
+        <visual name='v'><geometry><polyline><point>0.7 -0.6</point><point>0.7 0.6</point><point>-0.7 0</point><height>0.02</height></polyline></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><polyline><point>0.7 -0.6</point><point>0.7 0.6</point><point>-0.7 0</point><height>0.02</height></polyline></geometry></collision>
+      </link>
+    </model>
+    <model name='red_rectangle_1'>
+      <static>true</static>
+      <pose>0 8 0.01 0 0 0.7</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>2.4 0.6 0.02</size></box></geometry>
+          <material><ambient>0.85 0.08 0.08 1</ambient><diffuse>0.85 0.08 0.08 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>2.4 0.6 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='blue_square_1'>
+      <static>true</static>
+      <pose>3 7 0.01 0 0 0.4</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.1 0.2 0.8 1</ambient><diffuse>0.1 0.2 0.8 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='green_square_1'>
+      <static>true</static>
+      <pose>-3 -8 0.01 0 0 0.9</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.1 0.6 0.1 1</ambient><diffuse>0.1 0.6 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='yellow_square_1'>
+      <static>true</static>
+      <pose>8 6 0.01 0 0 0.2</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.9 0.8 0.1 1</ambient><diffuse>0.9 0.8 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='orange_square_1'>
+      <static>true</static>
+      <pose>-9 8 0.01 0 0 0.6</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.2 1.2 0.02</size></box></geometry>
+          <material><ambient>0.95 0.5 0.1 1</ambient><diffuse>0.95 0.5 0.1 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.2 1.2 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+    <model name='dark_square_1'>
+      <static>true</static>
+      <pose>10 -9 0.01 0 0 0.1</pose>
+      <link name='link'>
+        <visual name='v'><geometry><box><size>1.5 1.5 0.02</size></box></geometry>
+          <material><ambient>0.3 0.3 0.3 1</ambient><diffuse>0.3 0.3 0.3 1</diffuse></material></visual>
+        <collision name='c'><geometry><box><size>1.5 1.5 0.02</size></box></geometry></collision>
+      </link>
+    </model>
+  </world>
+</sdf>

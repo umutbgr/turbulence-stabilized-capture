@@ -42,7 +42,36 @@ scripts/stop_env.sh                       stops everything started above
 scripts/run_sitl_gazebo.sh                start script for PX4 SITL + Gazebo (windy world) only
 scripts/run_demo.sh                       standalone demo (no PX4/Gazebo needed, see below)
 demo_output/                              run_demo.sh outputs (video + CSV)
+worlds/landing_test.sdf                   landing world: red square pads + distractor shapes
+config/gz_bridge_landing.yaml             bridge config for the landing world (downward camera)
+landing/generate_dataset.py               synthetic YOLO dataset of red squares (with distractors)
+landing/train.py                          trains the YOLO detector -> landing/weights/red_square.pt
+landing/red_square_lander.py              YOLO detection + PX4 offboard landing on a red square
+landing/weights/red_square.pt             trained detector (1 class: red_square)
 ```
+
+## Red square landing (YOLO)
+
+The drone (`gz_x500_mono_cam_down`, downward camera) takes off, finds a red
+square pad with a YOLO model, flies over it, descends and lands on it.
+Red circles, triangles, a rectangle and squares of other colors are
+distractors.
+
+```bash
+# One-time setup: YOLO venv (system python, ROS-compatible numpy < 2)
+/usr/bin/python3 -m venv --system-site-packages .venv-yolo
+.venv-yolo/bin/pip install "numpy<2" ultralytics pymavlink
+
+# Optional: rebuild the dataset and retrain (weights are in the repo)
+/usr/bin/python3 landing/generate_dataset.py      # 6000 train + 1000 val images
+.venv-yolo/bin/python landing/train.py            # copies best.pt to landing/weights/
+
+# Run: landing world + stabilization window + lander window
+start low --landing --no-qgc
+```
+
+Telemetry of each flight is written to `logs/landing.csv` (phase, altitude,
+confidence, pad offset, velocity command).
 
 ## Requirements (verified on this machine)
 
@@ -154,8 +183,6 @@ source install/setup.bash
 
 ## Status / known gaps
 
-This is a **starting skeleton**: the `turbulence_stabilization` package
-builds (`colcon build`), runs as a node, loads its parameters, and waits
-for data. It has not yet been flight-tested with real PX4 SITL + Gazebo
-camera/IMU data through the bridge. Known gaps are listed in
+The stabilization node and the red square lander are tested in PX4 SITL +
+Gazebo through the bridge (see `LOG.md`). Known gaps are listed in
 `docs/optimization_plan.md` → "Next steps".

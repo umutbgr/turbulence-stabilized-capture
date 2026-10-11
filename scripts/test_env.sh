@@ -8,6 +8,11 @@
 #   6) Automatic arm + takeoff (with --takeoff)
 #   7) Stabilization node + raw/stabilized display window (needs ros_gz_bridge)
 #
+# With --landing: worlds/landing_test.sdf, drone with a downward camera
+# (gz_x500_mono_cam_down), and step 7 runs landing/red_square_lander.py
+# (YOLO finds a red square and the drone lands on it; it also takes off) as
+# step 8. The stabilization window also opens in this mode (gyro axis z).
+#
 # No file is added to the PX4-Autopilot folder. This script opens the
 # project world in Gazebo; PX4 finds the running world and spawns the drone.
 #
@@ -18,6 +23,7 @@
 #   ./scripts/test_env.sh high --takeoff        # automatic arm + 5 m takeoff
 #   ./scripts/test_env.sh medium --no-qgc       # do not open QGroundControl
 #   ./scripts/test_env.sh medium --no-display   # run the node without a window
+#   ./scripts/test_env.sh low --landing         # red square landing test
 #   ./scripts/test_env.sh --wind 6              # only change the wind
 #   ./scripts/test_env.sh --stop                # stop everything
 set -uo pipefail
@@ -47,7 +53,7 @@ ln -sf "$GZ_BIN" "$GZ_SHIM_DIR/gz"
 export PATH="$GZ_SHIM_DIR:$PATH"
 
 usage() {
-  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
@@ -58,6 +64,7 @@ TAKEOFF=0
 QGC=1
 DISPLAY_WINDOW=true
 WIND_ONLY=0
+LANDING=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --stop) exec "$PROJECT_DIR/scripts/stop_env.sh" ;;
@@ -65,6 +72,7 @@ while [ $# -gt 0 ]; do
     --takeoff) TAKEOFF=1 ;;
     --no-qgc) QGC=0 ;;
     --no-display) DISPLAY_WINDOW=false ;;
+    --landing) LANDING=1 ;;
     --wind) WIND_ONLY=1; LEVEL="${2:?--wind needs a level}"; shift ;;
     -h|--help) usage ;;
     -*) echo "Unknown option: $1"; usage ;;
@@ -73,6 +81,18 @@ while [ $# -gt 0 ]; do
   shift
 done
 LEVEL="${LEVEL:-medium}"
+
+if [ "$LANDING" = "1" ]; then
+  WORLD_FILE="$PROJECT_DIR/worlds/landing_test.sdf"
+  WORLD_NAME="landing_test"
+  PX4_MODEL="gz_x500_mono_cam_down"
+  GZ_MODEL_NAME="x500_mono_cam_down_0"
+  BRIDGE_CONFIG="$PROJECT_DIR/config/gz_bridge_landing.yaml"
+  TAKEOFF=0  # the lander takes off itself (it uses the same MAVLink port)
+  ROLL_AXIS_ARGS="imu_roll_axis:=z imu_roll_sign:=-1.0"
+else
+  ROLL_AXIS_ARGS="imu_roll_axis:=x imu_roll_sign:=1.0"
+fi
 
 case "${LEVEL,,}" in
   low|medium|high) ;;
@@ -209,9 +229,11 @@ if [ "$TAKEOFF" = "1" ]; then
   tail -2 "$LOG_DIR/takeoff.log"
 fi
 
-# ---- 7) Stabilization node ----
-echo "=== 7) Stabilization node ==="
+# ---- 7) Stabilization node (+ the red square lander with --landing) ----
 NODE_INSTALL="$PROJECT_DIR/ros2_ws/install/setup.bash"
+YOLO_PY="$PROJECT_DIR/.venv-yolo/bin/python"
+WEIGHTS="$PROJECT_DIR/landing/weights/red_square.pt"
+echo "=== 7) Stabilization node ==="
 if [ "$BRIDGE" = "0" ]; then
   echo "Skipped: no ros_gz_bridge, so the node gets no camera/IMU data."
   echo "  To install: sudo apt install ros-jazzy-ros-gz-bridge"
@@ -225,8 +247,9 @@ else
     set +u
     # shellcheck disable=SC1090,SC1091
     . /opt/ros/jazzy/setup.bash && . "$NODE_INSTALL"
+    # shellcheck disable=SC2086
     nohup ros2 launch turbulence_stabilization sitl_test.launch.py display:="$DISPLAY_WINDOW" \
-      > "$LOG_DIR/stabilization_node.log" 2>&1 &
+      $ROLL_AXIS_ARGS > "$LOG_DIR/stabilization_node.log" 2>&1 &
     echo $! > "$RUN_DIR/stabilization_node.pid"
   )
   sleep 3
@@ -235,6 +258,26 @@ else
     [ "$DISPLAY_WINDOW" = "true" ] && echo "Window: 'Turbulence stabilization' (raw | stabilized)."
   else
     echo "ERROR: node did not start:"; tail -5 "$LOG_DIR/stabilization_node.log"
+  fi
+
+  if [ "$LANDING" = "1" ]; then
+    echo "=== 8) Red square lander (YOLO) ==="
+    if [ ! -x "$YOLO_PY" ] || [ ! -f "$WEIGHTS" ]; then
+      echo "ERROR: YOLO venv or weights missing. See README (Red square landing)."
+    else
+      LANDER_ARGS=""
+      [ "$DISPLAY_WINDOW" = "false" ] && LANDER_ARGS="--no-display"
+      (
+        set +u
+        # shellcheck disable=SC1091
+        . /opt/ros/jazzy/setup.bash
+        nohup "$YOLO_PY" -u "$PROJECT_DIR/landing/red_square_lander.py" $LANDER_ARGS \
+          > "$LOG_DIR/lander.log" 2>&1 &
+        echo $! > "$RUN_DIR/lander.pid"
+      )
+      echo "Started. Log: $LOG_DIR/lander.log, telemetry: $LOG_DIR/landing.csv"
+      [ "$DISPLAY_WINDOW" = "true" ] && echo "Window: 'Red square landing' (YOLO boxes, phase, altitude)."
+    fi
   fi
 fi
 

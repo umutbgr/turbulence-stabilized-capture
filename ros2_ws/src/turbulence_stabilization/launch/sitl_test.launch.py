@@ -29,6 +29,8 @@ def generate_launch_description():
         parameters=[
             params_file,
             {"display": ParameterValue(LaunchConfiguration("display"), value_type=bool)},
+            {"imu_roll_axis": LaunchConfiguration("imu_roll_axis")},
+            {"imu_roll_sign": ParameterValue(LaunchConfiguration("imu_roll_sign"), value_type=float)},
         ],
     )
 
@@ -37,4 +39,11 @@ def generate_launch_description():
         description="Show raw and stabilized images side by side",
     )
 
-    return LaunchDescription([display_arg, stabilization_node])
+    # Forward camera: optical axis = body +x. Downward camera (landing test):
+    # optical axis = body -z, so axis "z" with sign -1.
+    axis_arg = DeclareLaunchArgument(
+        "imu_roll_axis", default_value="x", description="Gyro axis of the camera optical axis")
+    sign_arg = DeclareLaunchArgument(
+        "imu_roll_sign", default_value="1.0", description="Sign of that gyro axis")
+
+    return LaunchDescription([display_arg, axis_arg, sign_arg, stabilization_node])

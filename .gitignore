@@ -7,3 +7,9 @@ __pycache__/
 demo_output/
 logs/
 .run/
+landing/dataset/
+landing/runs/
+.venv-yolo/
+landing/*.pt
+landing/*.pt
+/weights/

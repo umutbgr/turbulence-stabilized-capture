@@ -424,3 +424,49 @@ written to the log but not shown to the user).
 - **Verification (live SITL, medium wind, 120 s, against the Gazebo IMU
   orientation as ground truth):** correlation 0.89, error RMS 0.24°–0.37°
   per 20 s window, error mean within ±0.19°, no drift.
+
+## 2026-10-11 — Red square landing with YOLO: dataset, training, lander, SITL flights
+
+- **Request:** train a YOLO model that sees red squares (shape + color) and
+  make the drone land on the red square it sees.
+- **Added:** `worlds/landing_test.sdf` (3 red square pads + 9 distractors:
+  red circles/triangles/rectangle, blue/green/yellow/orange/dark squares),
+  `config/gz_bridge_landing.yaml`, `landing/generate_dataset.py`,
+  `landing/train.py`, `landing/red_square_lander.py`,
+  `landing/weights/red_square.pt`, `.venv-yolo` (ultralytics, torch CUDA,
+  `numpy<2` so ROS cv_bridge keeps working). `start --landing` opens the
+  landing world with the downward-camera drone, the stabilization window
+  (gyro axis z, sign -1) and the lander window.
+- **Dataset fix:** two distractor colors (dark red, red-orange) looked like
+  shaded red; removed so labels are not ambiguous.
+- **Training:** YOLO11n, batch 32 ran out of GPU memory (6 GB), ultralytics
+  fell back to 16. mAP50: 0.907 (epoch 1), 0.989 (epoch 8).
+- **Vision check on live SITL frames (8 m, epoch-1 model):** all 3 pads
+  found (0.52-0.71); red circle, rectangle and other-color squares
+  rejected; red triangle falsely detected (0.32-0.51). Camera orientation
+  verified: image up = body forward.
+- **Bug: environment switch closed the stabilization window.** Running
+  `test_env.sh --landing` stopped the old environment. Fix: the
+  stabilization node now starts in landing mode too (step 7); the lander is
+  step 8. New launch args `imu_roll_axis`, `imu_roll_sign`.
+- **Bug: offboard lost -> PX4 failsafe RTL** (fell 7.7 m -> 1.9 m). A YOLO
+  inference stalled 2.6 s (GPU shared with training + Gazebo) and no
+  setpoint was sent. Fix: 20 Hz setpoint thread (stale command -> hover),
+  model warm-up before taking control.
+- **Bug: pad lost at 0.9 m -> sideways search near the ground.** Fix: land
+  if the pad was centered < 3 s ago below `land_alt + 0.7`; if lost below
+  search altitude, climb straight up first (`CLIMB`).
+- **Bug: lander did not exit** after landing, kept UDP 14540; the next run
+  could not arm. Fix: `os._exit(0)`; `stop_env.sh` adds `kill -9`.
+- **Bug: drone went up and down at 2.5-3.5 m** (user report: "drone
+  saçmaladı"). Locked-pad confidence 0.55-0.61 crossed the 0.55 threshold.
+  Fix: hysteresis (acquire 0.55, keep 0.30) and the epoch-8 weights.
+- **Observation: two ros_gz_bridge processes** ran after an interrupted
+  start: a killed shell left its `test_env.sh` running, so two starts
+  overlapped and every image/IMU message came twice. A clean
+  `stop_env.sh` + start fixed it.
+- **Open: PX4 denied a second arm after landing** ("Resolve system health
+  failures first", arming error "system"); full restart cleared it.
+- **Result (low wind, clean start, epoch-8 model):** takeoff, pad (5, 3)
+  locked from 7.6 m (confidence 0.84-0.88), landed at (5.028, 3.025):
+  error 3.7 cm, no failsafe.
