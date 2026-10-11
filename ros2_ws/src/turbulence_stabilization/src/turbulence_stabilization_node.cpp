@@ -1,6 +1,8 @@
 #include <cmath>
 #include <memory>
+#include <cstdio>
 #include <optional>
+#include <stdexcept>
 #include <string>
 
 #include <rclcpp/rclcpp.hpp>
@@ -8,6 +10,7 @@
 #include <sensor_msgs/msg/imu.hpp>
 #include <std_msgs/msg/float64.hpp>
 #include <cv_bridge/cv_bridge.hpp>
+#include <opencv2/highgui.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "turbulence_stabilization/roll_rate_fusion_filter.hpp"
@@ -33,6 +36,12 @@ public:
     imu_topic_ = declare_parameter<std::string>("imu_topic", "/imu");
     vision_measurement_variance_ =
       declare_parameter<double>("vision_measurement_variance_rad2", 1e-3);
+    imu_roll_axis_ = declare_parameter<std::string>("imu_roll_axis", "x");
+    imu_roll_sign_ = declare_parameter<double>("imu_roll_sign", 1.0);
+    display_ = declare_parameter<bool>("display", false);
+    if (imu_roll_axis_ != "x" && imu_roll_axis_ != "y" && imu_roll_axis_ != "z") {
+      throw std::invalid_argument("imu_roll_axis must be x, y or z");
+    }
 
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
       camera_topic_, rclcpp::SensorDataQoS(),
@@ -49,8 +58,9 @@ public:
       "~/translation_jitter_px", 10);
 
     RCLCPP_INFO(
-      get_logger(), "turbulence_stabilization_node started (camera=%s, imu=%s)",
-      camera_topic_.c_str(), imu_topic_.c_str());
+      get_logger(), "turbulence_stabilization_node started (camera=%s, imu=%s, roll axis=%s%s)",
+      camera_topic_.c_str(), imu_topic_.c_str(), imu_roll_sign_ < 0.0 ? "-" : "+",
+      imu_roll_axis_.c_str());
   }
 
 private:
@@ -59,10 +69,12 @@ private:
     const double stamp = rclcpp::Time(msg->header.stamp).seconds();
     const double dt = last_imu_stamp_.has_value() ? (stamp - *last_imu_stamp_) : 0.0;
     if (dt > 0.0) {
-      // We assume the camera optical axis is aligned with the drone body
-      // +z axis; for a different mount, add an axis transform here
-      // (see docs/optimization_plan.md).
-      roll_filter_.predict(msg->angular_velocity.z, dt);
+      // The camera roll axis is its optical axis. For a forward-looking
+      // camera this is the body x axis; imu_roll_axis/imu_roll_sign select
+      // it (see docs/optimization_plan.md).
+      const auto & w = msg->angular_velocity;
+      const double rate = imu_roll_axis_ == "x" ? w.x : (imu_roll_axis_ == "y" ? w.y : w.z);
+      roll_filter_.predict(imu_roll_sign_ * rate, dt);
     }
     last_imu_stamp_ = stamp;
   }
@@ -122,11 +134,49 @@ private:
     std_msgs::msg::Float64 translation_jitter_msg;
     translation_jitter_msg.data = cv::norm(translation_correction);
     translation_jitter_pub_->publish(translation_jitter_msg);
+
+    if (display_) {
+      show_side_by_side(cv_ptr->image, stabilized, cv_ptr->encoding, measured_roll_delta);
+    }
+  }
+
+  void show_side_by_side(
+    const cv::Mat & raw, const cv::Mat & stabilized, const std::string & encoding,
+    double roll_delta_rad)
+  {
+    cv::Mat left;
+    cv::Mat right;
+    const double scale = 640.0 / raw.cols;
+    cv::resize(raw, left, cv::Size(), scale, scale);
+    cv::resize(stabilized, right, cv::Size(), scale, scale);
+    if (left.channels() == 1) {
+      cv::cvtColor(left, left, cv::COLOR_GRAY2BGR);
+      cv::cvtColor(right, right, cv::COLOR_GRAY2BGR);
+    } else if (encoding == "rgb8") {
+      cv::cvtColor(left, left, cv::COLOR_RGB2BGR);
+      cv::cvtColor(right, right, cv::COLOR_RGB2BGR);
+    }
+    cv::putText(left, "RAW", {10, 25}, cv::FONT_HERSHEY_SIMPLEX, 0.7, {0, 0, 255}, 2);
+    cv::putText(right, "STABILIZED", {10, 25}, cv::FONT_HERSHEY_SIMPLEX, 0.7, {0, 200, 0}, 2);
+    char info[96];
+    std::snprintf(
+      info, sizeof(info), "roll=%.2f deg  bias=%.4f rad/s  frame roll delta=%.2f deg",
+      roll_filter_.accumulated_roll_rad() * 180.0 / M_PI, roll_filter_.gyro_bias_rad_s(),
+      roll_delta_rad * 180.0 / M_PI);
+    cv::putText(
+      right, info, {10, right.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.45, {255, 255, 255}, 1);
+    cv::Mat side_by_side;
+    cv::hconcat(left, right, side_by_side);
+    cv::imshow("Turbulence stabilization", side_by_side);
+    cv::waitKey(1);
   }
 
   std::string camera_topic_;
   std::string imu_topic_;
   double vision_measurement_variance_;
+  std::string imu_roll_axis_;
+  double imu_roll_sign_;
+  bool display_;
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;

@@ -5,6 +5,8 @@
 #   3) ros_gz_bridge: camera + IMU -> ROS2 (/camera/image_raw, /imu)
 #   4) QGroundControl
 #   5) Turbulence injection (scripts/inject_wind.py)
+#   6) Automatic arm + takeoff (with --takeoff)
+#   7) Stabilization node + raw/stabilized display window (needs ros_gz_bridge)
 #
 # No file is added to the PX4-Autopilot folder. This script opens the
 # project world in Gazebo; PX4 finds the running world and spawns the drone.
@@ -15,6 +17,7 @@
 #   ./scripts/test_env.sh 11 --dir 90           # wind direction, degrees
 #   ./scripts/test_env.sh high --takeoff        # automatic arm + 5 m takeoff
 #   ./scripts/test_env.sh medium --no-qgc       # do not open QGroundControl
+#   ./scripts/test_env.sh medium --no-display   # run the node without a window
 #   ./scripts/test_env.sh --wind 6              # only change the wind
 #   ./scripts/test_env.sh --stop                # stop everything
 set -uo pipefail
@@ -34,7 +37,7 @@ RUN_DIR="$PROJECT_DIR/.run"
 export GZ_IP=127.0.0.1
 
 usage() {
-  sed -n '2,19p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
@@ -43,6 +46,7 @@ LEVEL=""
 DIR=0
 TAKEOFF=0
 QGC=1
+DISPLAY_WINDOW=true
 WIND_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -50,6 +54,7 @@ while [ $# -gt 0 ]; do
     --dir) DIR="${2:?--dir needs degrees}"; shift ;;
     --takeoff) TAKEOFF=1 ;;
     --no-qgc) QGC=0 ;;
+    --no-display) DISPLAY_WINDOW=false ;;
     --wind) WIND_ONLY=1; LEVEL="${2:?--wind needs a level}"; shift ;;
     -h|--help) usage ;;
     -*) echo "Unknown option: $1"; usage ;;
@@ -144,7 +149,9 @@ echo "Drone and camera ready."
 
 # ---- 3) ROS2 bridge ----
 echo "=== 3) ros_gz_bridge (camera + IMU -> ROS2) ==="
+BRIDGE=0
 if [ -d /opt/ros/jazzy/share/ros_gz_bridge ]; then
+  BRIDGE=1
   (
     set +u
     # shellcheck disable=SC1091
@@ -190,6 +197,35 @@ if [ "$TAKEOFF" = "1" ]; then
   done
   echo ""
   tail -2 "$LOG_DIR/takeoff.log"
+fi
+
+# ---- 7) Stabilization node ----
+echo "=== 7) Stabilization node ==="
+NODE_INSTALL="$PROJECT_DIR/ros2_ws/install/setup.bash"
+if [ "$BRIDGE" = "0" ]; then
+  echo "Skipped: no ros_gz_bridge, so the node gets no camera/IMU data."
+  echo "  To install: sudo apt install ros-jazzy-ros-gz-bridge"
+else
+  if [ ! -f "$NODE_INSTALL" ]; then
+    echo "Workspace is not built, building first..."
+    (set +u; . /opt/ros/jazzy/setup.bash; cd "$PROJECT_DIR/ros2_ws" && colcon build --symlink-install) \
+      > "$LOG_DIR/colcon_build.log" 2>&1 || { echo "ERROR: build failed. Log: $LOG_DIR/colcon_build.log"; exit 1; }
+  fi
+  (
+    set +u
+    # shellcheck disable=SC1090,SC1091
+    . /opt/ros/jazzy/setup.bash && . "$NODE_INSTALL"
+    nohup ros2 launch turbulence_stabilization sitl_test.launch.py display:="$DISPLAY_WINDOW" \
+      > "$LOG_DIR/stabilization_node.log" 2>&1 &
+    echo $! > "$RUN_DIR/stabilization_node.pid"
+  )
+  sleep 3
+  if is_running "turbulence_stabilization_node"; then
+    echo "Started. Output topic: /turbulence_stabilization_node/stabilized"
+    [ "$DISPLAY_WINDOW" = "true" ] && echo "Window: 'Turbulence stabilization' (raw | stabilized)."
+  else
+    echo "ERROR: node did not start:"; tail -5 "$LOG_DIR/stabilization_node.log"
+  fi
 fi
 
 echo ""

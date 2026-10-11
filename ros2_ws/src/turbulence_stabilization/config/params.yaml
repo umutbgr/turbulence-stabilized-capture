@@ -5,6 +5,13 @@ turbulence_stabilization_node:
     camera_topic: "/camera/image_raw"
     # config/gz_bridge.yaml bridges the IMU on the drone body (base_link) to this name.
     imu_topic: "/imu"
+    # Gyro axis that matches the camera roll (rotation about the optical axis).
+    # x500_mono_cam has a forward-looking camera, so this is the body x axis.
+    # Use "z" for a downward-looking camera. Verify the sign with real data.
+    imu_roll_axis: "x"
+    imu_roll_sign: 1.0
+    # true = open a window that shows raw and stabilized images side by side.
+    display: false
     # Noise variance of the image-based roll measurement (rad^2). It may need
     # to be increased for low-texture / shaky scenes.
     vision_measurement_variance_rad2: 0.001

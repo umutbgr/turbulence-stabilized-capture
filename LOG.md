@@ -344,3 +344,23 @@ written to the log but not shown to the user).
   sitl_test.launch.py` started the node; `ros2 pkg executables` lists
   `stabilization_logger`. All shell scripts pass `bash -n`. The full PX4 SITL
   + Gazebo environment was not started in this session.
+
+## 2026-10-11 — `start` command and stabilization node in the test environment
+
+- **Problem:** in the turbulence test nothing moved. Cause: the drone was on
+  the ground and not armed (PX4 log: "Ready for takeoff!", no arm), so ground
+  friction blocked the wind force. Also the stabilization node was not
+  started, and `ros_gz_bridge` is not installed.
+- **`start` command:** `~/.local/bin/start` runs `scripts/test_env.sh
+  --takeoff "$@"`.
+- **`test_env.sh` step 7:** if `ros_gz_bridge` is installed, it launches
+  `turbulence_stabilization` with `display:=true` (new `--no-display` option
+  turns the window off). `stop_env.sh` also stops the node.
+- **Node:** new `display` parameter (OpenCV window, raw | stabilized side by
+  side, with roll and bias). New `imu_roll_axis` (default `x`) and
+  `imu_roll_sign` parameters: `x500_mono_cam` looks forward, so the camera
+  roll axis is the body x axis, not z as assumed before.
+- **Verification:** build passed; node starts with `display:=true`; an
+  invalid `imu_roll_axis` is rejected. Not tested with live camera/IMU data,
+  because `ros_gz_bridge` is not installed. The sign of `imu_roll_sign` must
+  be verified with real data.

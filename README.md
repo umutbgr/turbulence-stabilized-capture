@@ -64,12 +64,17 @@ Drone with camera (`gz_x500_mono_cam`) + world with visual targets
 (`worlds/turbulence_test.sdf`) + turbulence. No files are added to the
 PX4-Autopilot folder.
 
+Shortcut: the `start` command (`~/.local/bin/start`) runs
+`scripts/test_env.sh --takeoff` and passes all options through
+(`start`, `start high`, `start --wind 6`, `start --stop`).
+
 ```bash
 ./scripts/test_env.sh low|medium|high     # preset level: 3 / 8 / 14 m/s
 ./scripts/test_env.sh 11                   # mean wind, m/s (0-40)
 ./scripts/test_env.sh 11 --dir 90          # wind direction, degrees
 ./scripts/test_env.sh high --takeoff       # automatic arm + 5 m takeoff
 ./scripts/test_env.sh medium --no-qgc      # do not open QGroundControl
+./scripts/test_env.sh medium --no-display  # run the stabilization node without a window
 ./scripts/test_env.sh --wind 6             # change only the wind while running
 ./scripts/test_env.sh --stop               # stop everything
 ```
@@ -77,6 +82,9 @@ PX4-Autopilot folder.
 Turbulence model (`scripts/inject_wind.py`): mean wind +
 Dryden-like Gauss-Markov turbulence + random gusts + rotational
 turbulence (torque). Tuning constants are at the top of the file.
+
+When `ros_gz_bridge` is installed, the script also starts the stabilization
+node with a window that shows the raw and stabilized images side by side.
 
 ROS2 topics (`config/gz_bridge.yaml`): `/camera/image_raw`,
 `/camera/camera_info`, `/imu`, `/clock`. Same as `params.yaml`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Stops the processes started by start_env.sh / test_env.sh (PX4 SITL+Gazebo,
-# QGroundControl, wind injection) using the PID files under .run/.
+# QGroundControl, wind injection, stabilization node) using the PID files under .run/.
 #
 # Note: PX4 SITL + Gazebo starts a process tree (make -> cmake -> px4 ->
 # gz sim). Killing only the first PID may not be enough, so pkill also
@@ -23,6 +23,11 @@ stop_by_pidfile() {
   fi
 }
 
+echo "=== Stopping stabilization node ==="
+stop_by_pidfile "stabilization node" "$RUN_DIR/stabilization_node.pid"
+pkill -f "turbulence_stabilization_node" 2>/dev/null && echo "(remaining processes cleaned up)"
+
+echo ""
 echo "=== Stopping takeoff helper ==="
 stop_by_pidfile "takeoff.py" "$RUN_DIR/takeoff.pid"
 
