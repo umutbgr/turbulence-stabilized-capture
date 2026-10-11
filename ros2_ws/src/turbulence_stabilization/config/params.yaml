@@ -18,3 +18,7 @@ turbulence_stabilization_node:
     # Trajectory smoothing factor for translational jitter.
     # Lower value = more aggressive jitter suppression, more lag.
     translation_smoothing_alpha: 0.15
+    # Trajectory smoothing factor for roll. Only roll jitter is corrected,
+    # so slow drift of the fused roll does not rotate the image.
+    # Lower value = more aggressive jitter suppression, more lag.
+    roll_smoothing_alpha: 0.15

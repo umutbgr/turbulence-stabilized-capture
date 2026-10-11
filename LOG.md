@@ -385,3 +385,24 @@ written to the log but not shown to the user).
   y = 0.04, z = -0.32. RMS per frame: gyro x 0.121°, vision 0.129°. So
   `imu_roll_axis: x` and `imu_roll_sign: 1.0` are correct; the old `z`
   assumption was wrong.
+
+## 2026-10-11 — STABILIZED image slowly rotated in long runs: fixed
+
+- **Symptom:** after a long run the display showed `roll=-30.12 deg`, and the
+  STABILIZED image was rotated more and more.
+- **Cause:** the node corrected the full fused roll
+  (`-accumulated_roll_rad()`). This value is cumulative. The vision roll is
+  a sum of noisy frame deltas, so it is a random walk; the gyro bias
+  estimate cannot remove this. The drone hovers almost level, so the real
+  roll is near 0 and the -30° was drift. Gimbal lock, quaternion
+  normalization and accelerometer gain do not apply: the filter is a scalar
+  2-state Kalman filter and it does not use the accelerometer.
+- **Fix (`turbulence_stabilization_node.cpp`):** correct only the roll
+  jitter, like the translation smoother: `correction = smoothed_roll - roll`,
+  with a low-pass `smoothed_roll` (new parameter `roll_smoothing_alpha`,
+  default 0.15). Slow drift is followed, not corrected. The display now
+  also shows `corr`.
+- **Verification (live SITL, medium wind, 120 s):** rotation between the raw
+  and the stabilized image, measured with LK + RANSAC, per 20 s window:
+  mean between -0.022° and +0.013°, max |rotation| 0.85°–1.17°. No growth
+  over time.

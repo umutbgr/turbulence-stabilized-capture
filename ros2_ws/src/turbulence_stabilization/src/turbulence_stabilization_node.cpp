@@ -39,6 +39,7 @@ public:
     imu_roll_axis_ = declare_parameter<std::string>("imu_roll_axis", "x");
     imu_roll_sign_ = declare_parameter<double>("imu_roll_sign", 1.0);
     display_ = declare_parameter<bool>("display", false);
+    roll_smoothing_alpha_ = declare_parameter<double>("roll_smoothing_alpha", 0.15);
     if (imu_roll_axis_ != "x" && imu_roll_axis_ != "y" && imu_roll_axis_ != "z") {
       throw std::invalid_argument("imu_roll_axis must be x, y or z");
     }
@@ -110,7 +111,19 @@ private:
     }
     previous_gray_ = gray;
 
-    const double roll_correction_rad = -roll_filter_.accumulated_roll_rad();
+    // Correct only the roll jitter, not the absolute roll. The fused roll is
+    // cumulative and drifts slowly over a long run (small vision/gyro errors
+    // add up). Correcting it fully rotates the whole image more and more.
+    // Same principle as the translation smoother: jitter = fused roll minus
+    // its low-pass filtered trajectory.
+    const double roll = roll_filter_.accumulated_roll_rad();
+    if (!smoothed_roll_rad_.has_value()) {
+      smoothed_roll_rad_ = roll;
+    } else {
+      smoothed_roll_rad_ =
+        roll_smoothing_alpha_ * roll + (1.0 - roll_smoothing_alpha_) * *smoothed_roll_rad_;
+    }
+    const double roll_correction_rad = *smoothed_roll_rad_ - roll;
     const cv::Point2f center(
       static_cast<float>(cv_ptr->image.cols) / 2.0f,
       static_cast<float>(cv_ptr->image.rows) / 2.0f);
@@ -136,13 +149,14 @@ private:
     translation_jitter_pub_->publish(translation_jitter_msg);
 
     if (display_) {
-      show_side_by_side(cv_ptr->image, stabilized, cv_ptr->encoding, measured_roll_delta);
+      show_side_by_side(
+        cv_ptr->image, stabilized, cv_ptr->encoding, measured_roll_delta, roll_correction_rad);
     }
   }
 
   void show_side_by_side(
     const cv::Mat & raw, const cv::Mat & stabilized, const std::string & encoding,
-    double roll_delta_rad)
+    double roll_delta_rad, double roll_correction_rad)
   {
     cv::Mat left;
     cv::Mat right;
@@ -158,11 +172,11 @@ private:
     }
     cv::putText(left, "RAW", {10, 25}, cv::FONT_HERSHEY_SIMPLEX, 0.7, {0, 0, 255}, 2);
     cv::putText(right, "STABILIZED", {10, 25}, cv::FONT_HERSHEY_SIMPLEX, 0.7, {0, 200, 0}, 2);
-    char info[96];
+    char info[128];
     std::snprintf(
-      info, sizeof(info), "roll=%.2f deg  bias=%.4f rad/s  frame roll delta=%.2f deg",
-      roll_filter_.accumulated_roll_rad() * 180.0 / M_PI, roll_filter_.gyro_bias_rad_s(),
-      roll_delta_rad * 180.0 / M_PI);
+      info, sizeof(info), "roll=%.2f corr=%.2f deg  bias=%.4f rad/s  frame delta=%.2f deg",
+      roll_filter_.accumulated_roll_rad() * 180.0 / M_PI, roll_correction_rad * 180.0 / M_PI,
+      roll_filter_.gyro_bias_rad_s(), roll_delta_rad * 180.0 / M_PI);
     cv::putText(
       right, info, {10, right.rows - 12}, cv::FONT_HERSHEY_SIMPLEX, 0.45, {255, 255, 255}, 1);
     cv::Mat side_by_side;
@@ -177,6 +191,7 @@ private:
   std::string imu_roll_axis_;
   double imu_roll_sign_;
   bool display_;
+  double roll_smoothing_alpha_;
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
@@ -191,6 +206,7 @@ private:
   cv::Mat previous_gray_;
   std::optional<double> last_imu_stamp_;
   double vision_cumulative_roll_rad_ = 0.0;
+  std::optional<double> smoothed_roll_rad_;
 };
 
 }  // namespace turbulence_stabilization

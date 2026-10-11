@@ -156,6 +156,26 @@ and PX4's startup script also waited for the world and failed.
 - **Verification:** `start` with ROS sourced passed all 7 steps; camera
   ~22 Hz, IMU ~248 Hz, stabilized output ~18 Hz.
 
+## A fifth real bug found and fixed: roll drift rotated the stabilized image
+
+In a long SITL run the display showed `roll=-30.12 deg` and the STABILIZED
+image rotated slowly. The node applied the full fused roll as the
+correction. The fused roll is cumulative since start, and the vision
+measurement is a sum of noisy frame deltas (a random walk). So small errors
+add up, and the image is rotated by the accumulated error. The gyro bias
+state does not help: the error is in the reference, not in the gyro.
+
+Fix: correct only the roll jitter, with the same trajectory smoothing as
+the translation: `correction = lowpass(roll) - roll`
+(`roll_smoothing_alpha`, default 0.15). Slow drift and slow real roll are
+followed; fast sway is removed. Live check (120 s, medium wind): the
+rotation between raw and stabilized images stays around 0° (mean within
+±0.03°, max about 1.2°) and does not grow.
+
+Limit: this does not give an absolute horizon. For a level horizon, use an
+absolute roll reference (accelerometer gravity vector or the PX4 attitude
+estimate) as an extra measurement.
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without
