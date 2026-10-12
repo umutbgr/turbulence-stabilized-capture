@@ -89,9 +89,9 @@ if [ "$LANDING" = "1" ]; then
   GZ_MODEL_NAME="x500_mono_cam_down_0"
   BRIDGE_CONFIG="$PROJECT_DIR/config/gz_bridge_landing.yaml"
   TAKEOFF=0  # the lander takes off itself (it uses the same MAVLink port)
-  ROLL_AXIS_ARGS="imu_roll_axis:=z imu_roll_sign:=-1.0"
+  CAMERA_ARGS="imu_roll_axis:=z imu_roll_sign:=-1.0 camera_mount_pitch:=1.5707"
 else
-  ROLL_AXIS_ARGS="imu_roll_axis:=x imu_roll_sign:=1.0"
+  CAMERA_ARGS="imu_roll_axis:=x imu_roll_sign:=1.0"
 fi
 
 case "${LEVEL,,}" in
@@ -151,6 +151,11 @@ trap 'rm -f "$LOCK_FILE"' EXIT
 echo "=== 0) Cleaning up the previous environment ==="
 "$PROJECT_DIR/scripts/stop_env.sh" > /dev/null 2>&1
 sleep 2
+# A killed PX4 leaves its server socket behind; the next PX4 then reports
+# "PX4 server already running for instance 0" and exits at once.
+if ! pgrep -x px4 > /dev/null; then
+  rm -f /tmp/px4-sock-* /tmp/px4_lock-*
+fi
 
 # ---- 1) Gazebo ----
 echo "=== 1) Gazebo (world=$WORLD_NAME) ==="
@@ -264,7 +269,7 @@ else
     . /opt/ros/jazzy/setup.bash && . "$NODE_INSTALL"
     # shellcheck disable=SC2086
     nohup ros2 launch turbulence_stabilization sitl_test.launch.py display:="$DISPLAY_WINDOW" \
-      $ROLL_AXIS_ARGS > "$LOG_DIR/stabilization_node.log" 2>&1 &
+      $CAMERA_ARGS > "$LOG_DIR/stabilization_node.log" 2>&1 &
     echo $! > "$RUN_DIR/stabilization_node.pid"
   )
   sleep 3

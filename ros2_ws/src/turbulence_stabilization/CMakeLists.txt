@@ -26,6 +26,8 @@ add_library(${PROJECT_NAME}_core
   src/roll_rate_fusion_filter.cpp
   src/frame_motion_estimator.cpp
   src/translation_trajectory_smoother.cpp
+  src/attitude_estimator.cpp
+  src/rotation_stabilizer.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>

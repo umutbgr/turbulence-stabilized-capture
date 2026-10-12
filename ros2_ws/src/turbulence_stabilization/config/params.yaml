@@ -5,34 +5,51 @@ turbulence_stabilization_node:
     camera_topic: "/camera/image_raw"
     # config/gz_bridge.yaml bridges the IMU on the drone body (base_link) to this name.
     imu_topic: "/imu"
-    # Gyro axis that matches the camera roll (rotation about the optical axis).
+    # gyro_homography: 3-axis gyro attitude, the camera orientation is smoothed
+    # and each frame is re-projected with a rotation homography (no optical
+    # flow needed). roll_fusion: older roll-only method (gyro + optical flow
+    # Kalman filter, 2D translation smoothing), kept for comparison.
+    stabilization_mode: "gyro_homography"
+    # Camera matrix K comes from this topic. Until the first message,
+    # camera_hfov_rad is used (mono_cam: 1.74 rad).
+    camera_info_topic: "/camera/camera_info"
+    camera_hfov_rad: 1.74
+    # gyro_homography: camera link pose on the body, roll/pitch/yaw (rad, SDF
+    # convention). x500_mono_cam: [0, 0, 0]. x500_mono_cam_down: [0, 1.5707, 0].
+    camera_mount_rpy: [0.0, 0.0, 0.0]
+    # gyro_homography: SLERP smoothing factor of the camera orientation, per
+    # frame. Lower value = more aggressive jitter suppression, more lag.
+    rotation_smoothing_alpha: 0.15
+    # roll_fusion: gyro axis that matches the camera roll (rotation about the optical axis).
     # x500_mono_cam has a forward-looking camera, so this is the body x axis.
     # Use "z" for a downward-looking camera. Verify the sign with real data.
     imu_roll_axis: "x"
     imu_roll_sign: 1.0
     # true = open a window that shows raw and stabilized images side by side.
     display: false
-    # Noise variance of the image-based roll measurement (rad^2). It may need
+    # roll_fusion: noise variance of the image-based roll measurement (rad^2). It may need
     # to be increased for low-texture / shaky scenes.
     vision_measurement_variance_rad2: 0.001
     # Number of OpenCV worker threads (0 = OpenCV default = all cores).
     opencv_threads: 4
-    # Motion tracking runs on an image scaled to this width (pixels); 0 = full
+    # roll_fusion: motion tracking runs on an image scaled to this width (pixels); 0 = full
     # resolution. Smaller = faster, less precise. The 1280 px camera is
     # tracked at 640 px by default.
     track_width_px: 640
-    # Trajectory smoothing factor for translational jitter.
+    # roll_fusion: trajectory smoothing factor for translational jitter.
     # Lower value = more aggressive jitter suppression, more lag.
     translation_smoothing_alpha: 0.15
-    # Trajectory smoothing factor for roll. Only roll jitter is corrected,
+    # roll_fusion: trajectory smoothing factor for roll. Only roll jitter is corrected,
     # so slow drift of the fused roll does not rotate the image.
     # Lower value = more aggressive jitter suppression, more lag.
     roll_smoothing_alpha: 0.15
     # true = keep the horizon level: the accelerometer gravity vector gives
-    # a drift-free absolute roll (complementary filter with the fused roll).
-    # false = correct only roll jitter (roll_smoothing_alpha).
+    # a drift-free absolute roll. gyro_homography: the target orientation is
+    # turned about the optical axis to level (not possible looking straight
+    # down). roll_fusion: complementary filter with the fused roll; false =
+    # correct only roll jitter (roll_smoothing_alpha).
     level_horizon: true
-    # Time constant of the accelerometer correction (s). Larger = less
+    # Time constant of the accelerometer correction (s), both modes. Larger = less
     # effect of wind accelerations, slower drift correction.
     horizon_time_constant_s: 3.0
     # Accelerometer samples with |a| outside g*(1 +/- tolerance) are skipped.

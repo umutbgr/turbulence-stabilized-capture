@@ -11,9 +11,28 @@ vibration, tested with PX4 + MAVLink + ROS2 + Gazebo.
 
 ## Approach (summary)
 
-The method used in real gimbal-less EIS systems: Kalman fusion of the IMU
-gyro and an optical-flow-based image measurement (roll + gyro bias
-estimation), plus trajectory smoothing for translational jitter:
+Default (`stabilization_mode: gyro_homography`), the method of gyro-based
+EIS such as Gyroflow: the 3-axis gyro gives the camera orientation, the
+accelerometer keeps roll/pitch drift-free and estimates the gyro bias
+(Mahony filter), the orientation is smoothed, and each frame is
+re-projected from its real orientation to the smoothed one with the
+rotation homography `H = K * R_target^T * R_real * K^-1`. The attitude is
+interpolated to the image timestamp. No optical flow is needed, so it also
+works on low-texture scenes:
+
+```
+IMU (sensor_msgs/Imu) ──> AttitudeEstimator (3-axis gyro + accel) ──> attitude history
+                                                                          │ (at image stamp)
+camera_info (K) ─────────────────────────────┐                           v
+camera (sensor_msgs/Image) ──> RotationStabilizer (SLERP smoothing, level horizon)
+                                  ──> warpPerspective(H) ──> /turbulence_stabilization_node/stabilized
+```
+
+The older roll-only method (`stabilization_mode: roll_fusion`) is kept for
+comparison: Kalman fusion of the gyro roll axis and an optical-flow roll
+measurement, plus trajectory smoothing of the optical-flow translation
+(`RollRateFusionFilter`, `FrameMotionEstimator`,
+`TranslationTrajectorySmoother`, `warpAffine`):
 
 ```
 IMU (sensor_msgs/Imu)      ──> RollRateFusionFilter (gyro predict) ─┐
@@ -36,6 +55,7 @@ ros2_ws/src/turbulence_stabilization/     main algorithm package (C++, ament_cma
 ros2_ws/src/stabilization_metrics_py/     logger that writes jitter metrics to CSV (Python, ament_python)
 scripts/test_env.sh                       starts the turbulence test environment with ONE COMMAND
 scripts/inject_wind.py                    injects real-time turbulent wind force into the running simulation
+scripts/measure_jitter.py                 frame-to-frame jitter of raw/stabilized image topics (SITL A/B)
 scripts/takeoff.py                        automatic arm + takeoff over MAVLink
 scripts/start_env.sh                      older: PX4+Gazebo+QGC+wind with the windy world (idempotent)
 scripts/stop_env.sh                       stops everything started above
@@ -140,13 +160,14 @@ Logs are written under `logs/`. To stop:
 To see the real stabilization code right away:
 
 ```bash
-./scripts/run_demo.sh medium   # low | medium | high
+./scripts/run_demo.sh medium           # low | medium | high
+./scripts/run_demo.sh medium sparse    # almost no texture (sky / flat ground)
 ```
 
-This generates synthetic (but with known true values) wind sway, runs the
-real `RollRateFusionFilter` + `FrameMotionEstimator` +
-`TranslationTrajectorySmoother` classes, and produces
-`demo_output/comparison.mp4` (shaky vs stabilized, side by side) and
+This generates synthetic 3-axis wind sway (roll, pitch, yaw with known true
+values; simulated gyro and accelerometer with bias and noise), runs BOTH
+methods on the same frames and produces `demo_output/comparison.mp4`
+(raw | roll_fusion | gyro_homography, side by side) and
 `demo_output/metrics.csv` (per-frame numeric data).
 
 With this demo, a **real bug** was found and fixed: the image-based

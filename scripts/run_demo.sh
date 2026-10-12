@@ -3,13 +3,14 @@
 # real stabilization code and makes the result observable.
 #
 # Usage:
-#   ./scripts/run_demo.sh [low|medium|high]
+#   ./scripts/run_demo.sh [low|medium|high] [textured|sparse]
 #
-# Output: ../demo_output/comparison.mp4 (playable video, shaky vs
-# stabilized, side by side) and metrics.csv (per-frame numeric data).
+# Output: ../demo_output/comparison.mp4 (playable video, raw vs both
+# stabilization methods, side by side) and metrics.csv (per-frame numeric data).
 set -euo pipefail
 
 SEVERITY="${1:-medium}"
+SCENE="${2:-textured}"
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WS_DIR="$PROJECT_DIR/ros2_ws"
 OUTPUT_DIR="$PROJECT_DIR/demo_output"
@@ -22,7 +23,7 @@ if [ ! -x "$DEMO_BIN" ]; then
 fi
 
 mkdir -p "$OUTPUT_DIR"
-"$DEMO_BIN" "$SEVERITY" "$OUTPUT_DIR"
+"$DEMO_BIN" "$SEVERITY" "$OUTPUT_DIR" "$SCENE"
 
 if command -v ffmpeg >/dev/null 2>&1; then
   ffmpeg -y -loglevel error -i "$OUTPUT_DIR/comparison.avi" \

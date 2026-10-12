@@ -361,6 +361,72 @@ zero-copy path writes the correct image.
   can be removed.
 - `takeoff.py` and the lander both contain MAVLink arm/takeoff code.
 
+## 3-axis gyro + rotation homography (`gyro_homography`, default since 2026-10-12)
+
+The method review of 2026-10-12 (see `LOG.md`) found that the gyro was
+used on one axis only: pitch/yaw sway was removed only by the optical-flow
+translation, which is noisy and fails on low-texture scenes. Gyro-based EIS
+(Gyroflow, GoPro) uses all three gyro axes and re-projects each frame with
+a rotation homography. That is now the default mode:
+
+1. **`AttitudeEstimator`** (Mahony complementary filter): the 3-axis gyro is
+   integrated into a quaternion; the accelerometer gravity vector pulls roll
+   and pitch to level (time constant `horizon_time_constant_s`, 3 s) and the
+   integral term estimates the gyro bias on those axes (critically damped:
+   `ki = kp^2 / 4`). Samples with `| |a| - g | > horizon_accel_tolerance * g`
+   are skipped. For the first 5 s the gains are raised 4x: with the normal
+   gains a 0.01 rad/s bias took about 30 s to learn (horizon error up to
+   1.4 deg at 10 s; with the startup gains 0.26 deg).
+2. **Attitude at the image time:** the node keeps 1 s of attitude history and
+   interpolates (SLERP) to the image `header.stamp`. Before, the newest IMU
+   state was used for an older image (part of the time-alignment item of
+   the review).
+3. **`RotationStabilizer`:** camera orientation = body attitude * mount
+   (`camera_mount_rpy`, Gazebo camera link -> optical frame). It is smoothed
+   with a per-frame SLERP low-pass (`rotation_smoothing_alpha`, 0.15). With
+   `level_horizon`, the smoothed orientation is turned about its optical
+   axis so that image "down" is world down (skipped when the camera looks
+   almost straight up/down). The output is rendered with
+   `H = K * R_target^T * R_real * K^-1` (`warpPerspective`); K from
+   `camera_info` (`camera_hfov_rad` until the first message).
+
+No optical flow runs in this mode. The older method is still available with
+`stabilization_mode: roll_fusion` (launch argument of the same name).
+
+**Demo (`scripts/run_demo.sh`), rewritten:** 3-axis synthetic sway (roll /
+pitch / yaw amplitudes 1/0.7/0.5, 3/2/1.5, 6/4/3 deg for low/medium/high, plus
+a slow 5 deg yaw pan that must be kept), forward camera (hfov 1.74 rad),
+far scene, simulated 240 Hz gyro (bias (0.01, -0.008, 0.006) rad/s, noise
+0.005) and accelerometer (noise 0.2 m/s^2). Both methods run on the same
+frames; the jitter is measured in each output image with the same optical
+flow estimator. Improvement of the RMS frame-to-frame jitter against raw:
+
+| case | roll: roll_fusion | roll: gyro_homography | translation: roll_fusion | translation: gyro_homography |
+|---|---|---|---|---|
+| low, textured | 97.1% | 94.2% | 62.0% | 61.4% |
+| medium, textured | 96.3% | 97.7% | 65.7% | 63.9% |
+| high, textured | 96.0% | 98.3% | 65.7% | 62.7% |
+| low, sparse | 92.6% | 91.9% | 61.8% | 62.2% |
+| medium, sparse | 91.2% | 96.2% | 65.5% | 66.5% |
+| high, sparse | 90.5% | 96.6% | 64.2% | 67.1% |
+
+Against the true rotation (gyro_homography only): 3D rotation jitter
+-75% (low) to -79% (high); horizon tilt RMS 0.41 deg over the run and
+0.09-0.11 deg in the second half (raw: 0.79 / 2.37 / 4.74 deg).
+
+Reading: on a well-textured synthetic scene the two methods are about equal
+(both use the same smoothing factor, which sets the residual). The gyro
+method is clearly better on roll when the scene has little texture (the
+optical flow then has few features), keeps the horizon level, and needs no
+optical flow at all. The residual translation (about 35%) is the part of
+the 1.3 Hz sway that the 0.15 smoothing passes on purpose; lower
+`rotation_smoothing_alpha` removes more but lags more.
+
+Limits: pure rotation model (translation of the drone itself is not
+corrected; for a distant scene it is small). Yaw has no absolute
+reference; it is only used relative to its smoothed trajectory. No crop or
+limit of the correction yet (`BORDER_REPLICATE` edges).
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without
@@ -470,7 +536,12 @@ the pipeline math and code paths with the real classes.
 - [x] Bridge the Gazebo camera + IMU topics to ROS2 with `ros_gz_bridge`
       and run the node end to end (done 2026-10-11).
 - [ ] Measure the stabilization improvement in SITL (raw vs stabilized
-      jitter at low / medium / high wind).
+      jitter at low / medium / high wind), gyro_homography vs roll_fusion
+      on the same camera stream (blocked on 2026-10-12 by an NVIDIA
+      driver/library mismatch; needs a reboot).
+- [ ] gyro_homography: verify the downward camera (`camera_mount_rpy`
+      [0, 1.5707, 0]) in the landing world; add a crop/limit for large
+      corrections.
 - [x] Verify/correct the IMU-camera axis alignment (done 2026-10-11: axis x, sign +1).
 - [ ] Add unit tests (gtest).
 - [ ] Landing: test at medium/high wind, re-check the triangle false

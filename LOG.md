@@ -3,6 +3,11 @@
 This file records the work done in the project in chronological order. Each
 session adds a new `##` heading; earlier entries are not deleted.
 
+Every error met during the work (build, run, test, tooling, environment)
+is recorded in the entry of that session as: **Error** (exact message) →
+**Cause** → **Fix** → **Result** (what the fix changed and how it was
+checked; "not verified" if it was not).
+
 > **Note on names:** the project was renamed to English on 2026-10-11. Entries
 > before that date use the old Turkish file, package, and argument names as
 > they were at the time. See the last entry for the old → new name map.
@@ -511,3 +516,228 @@ Full details and the before/after tables: `docs/optimization_plan.md` →
 - **Verification:** demo after the change (low/medium/high): roll 45.0-45.1%,
   translation 63.8-64.3%. Live SITL flight with the new lander: no failsafe,
   landed at (5.046, 2.992) for a pad at (5, 3).
+
+## 2026-10-12 — Method and environment review (findings only, nothing changed)
+
+Review of the chosen methods and the library/language setup. No code was
+changed; these are open items.
+
+**Methods** (feature tracking with LK + RANSAC similarity and YOLO for the
+pad are fine):
+
+- **Gyro is used on one axis only (roll).** Real EIS (Gyroflow, GoPro)
+  uses all three gyro axes and warps with a homography `H = K R K^-1`.
+  Here pitch/yaw sway is removed only by the vision translation, which is
+  noisy and fails in low-texture scenes. Largest expected gain.
+- **Inconsistent Kalman measurement model.** The vision measurement is the
+  cumulative sum of frame deltas (its error grows like a random walk), but
+  `RollRateFusionFilter::update` treats it as an absolute measurement with
+  a constant variance (1e-3). Better: compare each frame delta with the
+  gyro integral over the same frame interval (relative measurement); this
+  also gives a cleaner bias estimate.
+- **No time alignment.** The vision measurement belongs to the image
+  `header.stamp`, but the filter state is at the time of the latest IMU
+  sample. Camera latency (phase 2) already degrades the fusion here.
+- **Translation smoothing is a one-pole EMA**, with lag and no bound: a
+  steady drift gives a constant offset, and `BORDER_REPLICATE` smears the
+  edges. Usual fix: crop margin and a clamp on the correction.
+- **Own accelerometer complementary filter for the horizon** duplicates
+  PX4 EKF2, which is the better absolute reference (already noted above).
+- **Lander ignores body tilt** in the pixel -> ground conversion
+  (`landing/red_square_lander.py`, `off_r`/`off_f`): 2 deg tilt at 8 m is
+  about 28 cm. ATTITUDE is already streamed, so roll/pitch can be added.
+
+**Libraries / environment:**
+
+- C++ side is consistent: OpenCV 4.6, Jazzy `cv_bridge` (built against
+  4.6), Eigen 3.4. Gazebo side is consistent: gz-sim 8 (Harmonic),
+  gz-transport13, gz-msgs10, `ros_gz_bridge` (Jazzy). protobuf 4.21.12 in
+  both Pythons.
+- **numpy conflict:** `~/.profile` activates `~/venv-ardupilot`, so
+  `python3` has numpy 2.5.2 / cv2 5.0.0, while ROS Jazzy is built with
+  numpy 1.26. Verified: ROS Python `cv_bridge` fails there
+  (`cv2_to_imgmsg` -> `KeyError: 16`). `test_env.sh` starts
+  `inject_wind.py` and `takeoff.py` with this `python3`; they work today
+  only because they do not use `cv_bridge`. Fix: call them with
+  `/usr/bin/python3` or stop activating that venv in `.profile`.
+- `.venv-yolo` has pip `opencv-python` 4.11 next to the system 4.6. No
+  clash now (the lander uses `np.frombuffer`, not `cv_bridge`); do not add
+  `cv_bridge` there.
+- Mixed stacks in the lander: image over ROS 2, control over pymavlink.
+  Works; PX4's native ROS 2 path is uXRCE-DDS (`px4_msgs`), worth
+  considering for a real drone.
+
+## 2026-10-12 — 3-axis gyro + rotation homography (new default mode)
+
+First item of the method review above. Details and the full demo table:
+`docs/optimization_plan.md` → "3-axis gyro + rotation homography".
+
+- **New:** `AttitudeEstimator` (Mahony filter: 3-axis gyro, accelerometer
+  for roll/pitch, gyro bias), `RotationStabilizer` (camera orientation
+  smoothed with SLERP, level horizon, `H = K R_target^T R_real K^-1`,
+  `warpPerspective`). The node keeps 1 s of attitude history and
+  interpolates it to the image timestamp. K comes from `camera_info`.
+- **Mode switch:** `stabilization_mode: gyro_homography` (default) or
+  `roll_fusion` (the older method, unchanged, for comparison). New
+  parameters `camera_mount_rpy`, `rotation_smoothing_alpha`,
+  `camera_info_topic`, `camera_hfov_rad`. The launch file has
+  `stabilization_mode` and `camera_mount_pitch` arguments;
+  `test_env.sh --landing` passes `camera_mount_pitch:=1.5707`.
+- **Demo rewritten:** 3-axis sway, simulated gyro + accelerometer with bias
+  and noise, both methods on the same frames, optional `sparse` scene
+  (`./scripts/run_demo.sh medium sparse`).
+- **Demo results (roll jitter improvement, roll_fusion → gyro_homography):**
+  textured medium 96.3% → 97.7%, high 96.0% → 98.3%; sparse medium
+  91.2% → 96.2%, high 90.5% → 96.6%. Translation about equal (62-67%
+  for both). Horizon tilt RMS in the second half: 0.09-0.11 deg (raw
+  0.79-4.74 deg).
+
+Problems found during this work:
+
+1. **Slow gyro bias convergence → tilted horizon.** With the normal gains
+   (time constant 3 s, critically damped) a 0.01 rad/s bias took about
+   30 s to learn; the horizon was 1.4 deg off at 10 s and 1.24 deg RMS in
+   the second half of the demo. Fix: 4x gains for the first 5 s. Now 0.26
+   deg at 10 s, 0.1 deg RMS in the second half.
+2. **On a well-textured scene the new method is not better in
+   translation** (63.9% vs 65.7% at medium). Both use the same smoothing
+   factor, which sets the residual. The gain is on roll, on low-texture
+   scenes, the level horizon, and no optical flow cost. Not a bug; noted
+   so the numbers are not over-read.
+3. **Stale PX4 server socket blocked the next start.** A PX4 that was
+   killed left `/tmp/px4-sock-0`. The next PX4 said "PX4 server already
+   running for instance 0" and exited, and `test_env.sh` waited forever
+   for the drone. Fix: `test_env.sh` removes `/tmp/px4-sock-*` and
+   `/tmp/px4_lock-*` in step 0 when no `px4` process runs.
+4. **Gazebo crashed ("ruby3.2" crash dialog) — NVIDIA driver/library
+   mismatch, not a project bug.** An automatic update at 17:42 installed
+   NVIDIA userspace 595.99 and kernel 7.0.0-38, but the running kernel
+   (7.0.0-34) still had the old 595.84 module loaded. `nvidia-smi`:
+   "Driver/library version mismatch". OpenGL context creation failed: the
+   GUI (`gz sim -g`, a Ruby CLI) aborted in
+   `QSGRenderLoop::handleContextCreationFailure`, and the server died with
+   `GLX BadValue` when the camera sensor started rendering. The 595.99
+   module is already built (DKMS) for both kernels. **Fix: reboot.**
+   (I first suspected the tool sandbox; that was wrong.)
+5. **`pkill -f "test_env.sh medium"` killed its own shell** (exit 144) —
+   the same trap that `stop_env.sh` already avoids with bracket patterns.
+   Only in my ad-hoc command, not in the scripts.
+
+### Error log (every error hit in this session)
+
+Format: **Error** (exact message) → **Cause** → **Fix** → **Result** (what
+the fix changed, and how it was checked).
+
+1. **Gyro bias learned too slowly → tilted horizon**
+   - Error: demo horizon tilt 1.476 deg RMS (1.241 deg in the second half)
+     at every severity; bias estimate (0.0069, -0.0028, 0.0000) against the
+     true (0.010, -0.008, 0.006) rad/s after 10 s.
+   - Cause: Mahony loop with time constant 3 s, critically damped: the
+     bias needs about 30 s (isolated test: tilt error 1.42 deg at 10 s,
+     0.15 deg at 30 s, 0.01 deg at 50 s).
+   - Fix: 4x gains for the first 5 s (`kStartupS`, `kStartupGainScale` in
+     `attitude_estimator.cpp`).
+   - Result: tilt error at 10 s 1.42 → 0.26 deg; demo horizon RMS 1.48 →
+     0.41 deg, second half 1.24 → 0.10 deg; bias x 0.0069 → 0.0104.
+
+2. **Build warning in `AttitudeEstimator` (`-Wmaybe-uninitialized`)**
+   - Error: `'svd...m_matrixV...' may be used uninitialized` inside
+     `Eigen::Quaterniond::FromTwoVectors` (called in `attitude_estimator.cpp`).
+   - Cause: a GCC false positive in Eigen's anti-parallel branch (JacobiSVD).
+   - Fix: initial attitude from the explicit formulas
+     `roll = atan2(a_y, a_z)`, `pitch = atan2(-a_x, |(a_y, a_z)|)`.
+   - Result: build without warnings; same initial attitude (yaw 0).
+
+3. **Build warning in the demo (`-Wmaybe-uninitialized`)**
+   - Error: `'previous_raw_camera' / 'previous_virtual_camera' may be used
+     uninitialized`.
+   - Cause: `Eigen::Quaterniond` has no default value; the compiler could
+     not see that frame 0 never reads them.
+   - Fix: initialize both with `Identity()`.
+   - Result: build without warnings; numbers unchanged.
+
+4. **Scratch test did not compile**
+   - Error: `fatal error: opencv2/core.hpp: No such file or directory`.
+   - Cause: my test file included OpenCV without the include path; it does
+     not use OpenCV.
+   - Fix: removed the include.
+   - Result: test compiled and gave the convergence numbers of item 1.
+
+5. **pyright-lsp plugin installed, but no language server**
+   - Error: `which pyright-langserver` → not found (plugin needs the binary).
+   - Cause: the plugin only configures Claude Code; the server is separate.
+   - Fix: `npm install -g pyright`.
+   - Result: `~/.npm-global/bin/pyright-langserver` exists (on PATH).
+
+6. **Gazebo crash, "ruby3.2" crash dialog — NVIDIA driver/library mismatch**
+   - Error: server `X Error of failed request: BadValue ... Major opcode
+     152 (GLX) Minor opcode 34`; GUI aborted in
+     `QSGRenderLoop::handleContextCreationFailure`; `test_env.sh`:
+     `ERROR: drone/camera did not appear`; `nvidia-smi`:
+     `Failed to initialize NVML: Driver/library version mismatch`.
+   - Cause: automatic update at 17:42 installed NVIDIA userspace 595.99 and
+     kernel 7.0.0-38; the running kernel 7.0.0-34 still had the 595.84
+     module. OpenGL context creation fails. (First wrongly blamed on the
+     tool sandbox; the crash was the same outside it.)
+   - Fix: **reboot** (the 595.99 module is already built by DKMS for both
+     kernels: `dkms status`).
+   - Result: not verified yet — needs the reboot.
+
+7. **Next PX4 start refused by a stale server socket**
+   - Error: `INFO [px4] PX4 server already running for instance 0`, then
+     `Exiting NOW.`; `test_env.sh` waited forever at "Waiting for the
+     camera drone".
+   - Cause: the PX4 of the crashed start was killed and left
+     `/tmp/px4-sock-0`.
+   - Fix: `test_env.sh` step 0 removes `/tmp/px4-sock-*` and
+     `/tmp/px4_lock-*` when no `px4` process runs.
+   - Result: socket removed by hand this time; the next start went past
+     the PX4 step (it then failed on item 6). The script fix itself is
+     still to be seen on a clean run.
+
+8. **Gazebo still running right after `--stop`**
+   - Error: `pgrep` showed `gz sim --verbose=1 -r -s ...` alive just after
+     `test_env.sh --stop`.
+   - Cause: not confirmed; most likely the SIGTERM was still being handled
+     (checked within 1 s), and a waiting `test_env.sh` was still alive.
+   - Fix: killed that `test_env.sh` and the `gz sim` PID by hand.
+   - Result: no Gazebo/PX4 left. To recheck: is `gz sim` gone a few
+     seconds after `--stop`?
+
+9. **My stop command killed its own shell**
+   - Error: exit code 144 (also stopped the two wait monitors).
+   - Cause: `pkill -f "test_env.sh medium"` matched the shell whose command
+     line contained that text. Same trap that `stop_env.sh` avoids.
+   - Fix: bracket pattern `pkill -f "[t]est_env.sh medium"`; one remaining
+     PX4 was then stopped by PID.
+   - Result: everything stopped, no `px4`, `gz sim` or `test_env` left.
+
+10. **ROS Python `cv_bridge` broken under the default `python3`** (found in
+    the review above, not fixed)
+    - Error: `cv_bridge.CvBridge().cv2_to_imgmsg(...)` → `KeyError: 16`.
+    - Cause: `~/.profile` activates `~/venv-ardupilot` (numpy 2.5.2); ROS
+      Jazzy is built with numpy 1.26.
+    - Fix (proposed): run ROS Python with `/usr/bin/python3`, or stop
+      activating that venv in `.profile`. `scripts/measure_jitter.py`
+      already says to use `/usr/bin/python3`.
+    - Result: open (no project script uses `cv_bridge` from Python today).
+
+11. **Not an error, but noted: on a well-textured scene the new method is
+    not better in translation** (63.9% vs 65.7% at medium): both use the
+    same smoothing factor, which sets the residual.
+
+12. **I deleted text without asking**
+    - Error: when writing this error log I replaced the "Problems found
+      during this work" list above instead of adding below it (against the
+      rule of this file: entries are not deleted); in README.md I replaced
+      the diagram of the older method. The user asked why.
+    - Cause: I treated my own uncommitted text and the README as free to
+      rewrite.
+    - Fix: the list was put back unchanged above this log; the README
+      diagram was put back under the `roll_fusion` paragraph.
+    - Result: nothing removed from LOG.md; both texts are back. From now
+      on: add, do not replace, unless the user agrees.
+
+**Open:** the live SITL A/B measurement (both modes on the same camera
+stream, jitter measured in the output images) could not run because of
+item 4. To do after the reboot.
