@@ -427,6 +427,29 @@ corrected; for a distant scene it is small). Yaw has no absolute
 reference; it is only used relative to its smoothed trajectory. No crop or
 limit of the correction yet (`BORDER_REPLICATE` edges).
 
+**Live SITL A/B (2026-10-13):** PX4 SITL + Gazebo, `turbulence_test`,
+forward camera, drone hovering at 5 m. Both modes ran at the same time as
+two nodes on the same `/camera/image_raw` and IMU; `scripts/measure_jitter.py`
+measured the three image streams together, 60 s per run, only on truly
+consecutive frames (header stamp gap < 1.5x the frame period; see LOG.md for
+why). RMS frame-to-frame jitter, mean of the runs, and change against raw:
+
+| wind (runs) | raw roll | gyro_homography | roll_fusion | raw transl. | gyro_homography | roll_fusion |
+|---|---|---|---|---|---|---|
+| medium, 8 m/s (3) | 0.588 deg | 0.171 deg (-71%) | 0.341 deg (-42%) | 13.25 px | 11.14 px (-16%) | 11.27 px (-15%) |
+| low, 3 m/s (2) | 0.073 deg | 0.029 deg (-61%) | 0.034 deg (-53%) | 1.90 px | 1.62 px (-15%) | 1.49 px (-21%) |
+
+Reading: in the live simulation the gyro method removes clearly more roll
+jitter than roll_fusion (at medium wind about 0.17 vs 0.34 deg). Translation
+is about equal for both and only 15-20% lower than raw, much less than the
+~65% of the synthetic demo. The live sway is not a clean 1.3 Hz sine and the
+drone translates as well, which a rotation-only correction does not remove.
+Caveats: few gyro_homography pairs per run (66-168), because that node
+published only 17-18 Hz against a 23-27 Hz camera (roll_fusion node: 19-24
+Hz), so more of its frames were not consecutive. The cause of the lower rate
+is open. `high` wind (14 m/s) could not be measured: the drone flipped and
+Gazebo crashed (LOG.md, 2026-10-13).
+
 ## How to observe / try (without PX4 SITL + ROS2 bridge)
 
 A standalone demo runs the **real stabilization classes** (without

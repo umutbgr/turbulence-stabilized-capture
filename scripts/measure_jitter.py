@@ -4,7 +4,12 @@ measured with the same LK + RANSAC similarity as FrameMotionEstimator.
 
   /usr/bin/python3 scripts/measure_jitter.py SECONDS TOPIC [TOPIC ...]
 
-Run with /usr/bin/python3 (ROS Jazzy is built for numpy 1.x)."""
+Run with /usr/bin/python3 (ROS Jazzy is built for numpy 1.x).
+
+Only consecutive frames are compared: this meter drops frames under load,
+and a pair that spans several frames shows several frames of motion. A pair
+counts only when its header stamp gap is below 1.5x the frame period (median
+stamp gap of the first topic), so all topics are measured on the same footing."""
 import math, sys, time
 import cv2, numpy as np, rclpy
 from rclpy.node import Node
@@ -35,15 +40,21 @@ class M(Node):
         img = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.width, -1)
         g = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY) if img.shape[2] == 3 else img[:, :, 0]
         g = cv2.resize(g, (msg.width // 2, msg.height // 2), interpolation=cv2.INTER_AREA)
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         if t in self.prev:
-            r = motion(self.prev[t], g)
+            r = motion(self.prev[t][0], g)
             if r is None: self.fail[t] += 1
-            else: self.data[t].append(r)
-        self.prev[t] = g
+            else: self.data[t].append((*r, stamp - self.prev[t][1]))
+        self.prev[t] = (g, stamp)
 
 rclpy.init(); n = M(); t0 = time.time()
 while time.time() - t0 < DURATION: rclpy.spin_once(n, timeout_sec=0.1)
+gaps = np.array([d[2] for d in n.data[TOPICS[0]]])
+period = np.median(gaps[gaps > 0]) if (gaps > 0).any() else float("inf")
+print(f"frame period {period * 1000:.1f} ms (median stamp gap of {TOPICS[0]})")
 for t in TOPICS:
-    a = np.array(n.data[t])
+    a = np.array(n.data[t]).reshape(-1, 3)
+    total = len(a)
+    a = a[(a[:, 2] > 0) & (a[:, 2] < 1.5 * period)]
     if len(a) == 0: print(t, "no data"); continue
-    print(f"{t:50s} frames={len(a):4d} fail={n.fail[t]:3d} roll_rms={np.sqrt((a[:,0]**2).mean()):.3f} deg  trans_rms={np.sqrt((a[:,1]**2).mean()):.2f} px")
+    print(f"{t:50s} pairs={len(a):4d}/{total:4d} fail={n.fail[t]:3d} roll_rms={np.sqrt((a[:,0]**2).mean()):.3f} deg  trans_rms={np.sqrt((a[:,1]**2).mean()):.2f} px")

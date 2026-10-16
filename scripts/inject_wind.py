@@ -8,7 +8,16 @@ applied to the drone (see LOG.md). Without touching PX4-Autopilot, the force
 is published directly on '/world/<world>/wrench' to the ApplyLinkWrench
 system that is already loaded in PX4's server.config.
 
-Wind model (per axis, 50 Hz):
+How it is published: ApplyLinkWrench applies a (non-persistent) message for
+ONE physics step only. The physics runs at 250 Hz, so a message rate of 50 Hz
+applied only about 21% of the intended force (measured with
+scripts/measure_wind_force.py), and 250 Hz by wall time about 40% (messages
+and steps are not aligned). So this script publishes exactly one message per
+physics step: it is driven by the world clock (/world/<world>/clock), and the
+wind processes also run in simulation time (correct when the real-time
+factor is below 1). Measured with the probe: applied / intended = 0.97.
+
+Wind model (per axis, one update per physics step):
   wind = mean_wind + turbulence + gust
   - turbulence: approximation of the Dryden model, 1st-order Gauss-Markov process.
     Intensity (sigma) = TURB_INTENSITY * mean_speed, correlation time = L / V.
@@ -21,14 +30,16 @@ Usage:
   python3 scripts/inject_wind.py 10                    # mean wind, m/s
   python3 scripts/inject_wind.py 10 --dir 45 --world turbulence_test --model x500_mono_cam_0
 
-Press Ctrl+C to stop. When publishing stops, the force also stops
-(ApplyLinkWrench applies a non-PERSISTENT message only for that step).
+Press Ctrl+C to stop. When publishing stops (or the simulation is paused),
+the force also stops.
 """
 import argparse
 import math
 import random
+import threading
 import time
 
+from gz.msgs10.clock_pb2 import Clock
 from gz.msgs10.entity_pb2 import Entity
 from gz.msgs10.entity_wrench_pb2 import EntityWrench
 from gz.transport13 import Node
@@ -120,7 +131,6 @@ def main() -> None:
                         help="direction the wind blows to, degrees (0 = +X, 90 = +Y)")
     parser.add_argument("--world", default="turbulence_test")
     parser.add_argument("--model", default="x500_mono_cam_0")
-    parser.add_argument("--rate-hz", type=float, default=50.0)
     parser.add_argument("--seed", type=int, default=None,
                         help="fixed seed to reproduce the same turbulence")
     args = parser.parse_args()
@@ -151,19 +161,18 @@ def main() -> None:
           f"sigma={sigma:.2f} m/s, torque_sigma={torque_sigma:.3f} Nm, "
           f"target={args.model}, topic={topic}. Press Ctrl+C to stop.", flush=True)
 
-    period = 1.0 / args.rate_hz
-    t0 = time.monotonic()
-    t_last = 0.0
-    t_next = period
-    t_print = 0.0
-    try:
-        while True:
-            t = time.monotonic() - t0
-            # Real elapsed time: time.sleep() returns late and the publish
-            # takes time, so a fixed dt would run the processes (correlation
-            # times, gust shape) slower than real time.
-            dt = max(t - t_last, 1e-3)
-            t_last = t
+    state = {"t_last": None, "t_print": 0.0, "steps": 0, "force_sum": [0.0, 0.0, 0.0]}
+    lock = threading.Lock()
+
+    def on_clock(clock):
+        """One wind update and one wrench message per physics step."""
+        t = clock.sim.sec + clock.sim.nsec * 1e-9
+        with lock:
+            t_last = state["t_last"]
+            state["t_last"] = t
+            if t_last is None or t <= t_last:  # first tick, or the simulation was reset
+                return
+            dt = min(t - t_last, 0.1)
             gx, gy = gust.value(t)
             vx = v_mean * math.cos(direction) + turb[0].step(dt) + gx
             vy = v_mean * math.sin(direction) + turb[1].step(dt) + gy
@@ -181,18 +190,27 @@ def main() -> None:
             msg.wrench.torque.y = torque[1].step(dt)
             msg.wrench.torque.z = torque[2].step(dt)
             publisher.publish(msg)
+            state["steps"] += 1
+            for i, f in enumerate((msg.wrench.force.x, msg.wrench.force.y, msg.wrench.force.z)):
+                state["force_sum"][i] += f
 
-            if t - t_print >= 2.0:
-                t_print = t
-                print(f"t={t:6.1f}s  wind={speed:5.2f} m/s  "
+            if t - state["t_print"] >= 2.0:
+                state["t_print"] = t
+                print(f"sim t={t:6.1f}s  wind={speed:5.2f} m/s  "
                       f"F=({msg.wrench.force.x:+5.2f},{msg.wrench.force.y:+5.2f},"
                       f"{msg.wrench.force.z:+5.2f}) N  gust={'YES' if (gx or gy) else '-'}",
                       flush=True)
-            # Fixed schedule: a late iteration does not delay the next ones.
-            t_next += period
-            time.sleep(max(t_next - (time.monotonic() - t0), 0.0))
+
+    if not node.subscribe(Clock, f"/world/{args.world}/clock", on_clock):
+        raise RuntimeError(f"Cannot subscribe to the clock of world '{args.world}'")
+    try:
+        while True:
+            time.sleep(1.0)
     except KeyboardInterrupt:
-        print("\nStopped, wind force removed.")
+        steps = max(state["steps"], 1)
+        mean = [f / steps for f in state["force_sum"]]
+        print(f"\nStopped, wind force removed. {state['steps']} steps, mean force "
+              f"({mean[0]:+.2f}, {mean[1]:+.2f}, {mean[2]:+.2f}) N.")
 
 
 if __name__ == "__main__":
