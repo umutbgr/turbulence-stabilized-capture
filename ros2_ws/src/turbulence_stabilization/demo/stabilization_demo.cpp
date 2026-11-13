@@ -235,7 +235,10 @@ int main(int argc, char ** argv)
 
   // gyro_homography (same defaults as config/params.yaml)
   turbulence_stabilization::AttitudeEstimator attitude_estimator(3.0, 0.15);
-  turbulence_stabilization::RotationStabilizer rotation_stabilizer(0.15, true);
+  // The demo keeps the older EMA without crop, so its numbers stay comparable.
+  turbulence_stabilization::RotationStabilizer rotation_stabilizer(
+    {.smoothing = turbulence_stabilization::RotationStabilizerConfig::Smoothing::kEma,
+      .crop = 1.0});
 
   JitterSeries raw_jitter;
   JitterSeries fusion_jitter;
@@ -321,7 +324,7 @@ int main(int argc, char ** argv)
 
     // --- gyro_homography (same steps as the node in that mode) ---
     const Eigen::Quaterniond estimated_camera = attitude_estimator.orientation() * body_from_cam;
-    const cv::Matx33d h = rotation_stabilizer.update(estimated_camera, k);
+    const cv::Matx33d h = rotation_stabilizer.update(estimated_camera, k, frame_size);
     cv::Mat gyro_out;
     cv::warpPerspective(raw, gyro_out, h, frame_size, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
 

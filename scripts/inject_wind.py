@@ -56,7 +56,11 @@ CDA = 0.08               # drag coefficient * area (approx. for x500), m^2
 TURB_INTENSITY = 0.20    # sigma / mean speed (typical for low altitude)
 L_HORIZONTAL = 30.0      # turbulence length scale, m
 L_VERTICAL = 10.0
-TORQUE_ARM = 0.25        # effective moment arm for rotational turbulence, m
+# Effective moment arm for rotational turbulence, m. Was 0.25 while only
+# ~21% of each message was applied; with the full force that made a ±11 deg
+# yaw sway at medium wind, so it is scaled to the effective level the wind
+# presets were chosen with (docs/optimization_plan.md, 2026-10-16).
+TORQUE_ARM = 0.05
 TORQUE_TAU = 0.15        # rotational turbulence correlation time, s
 GUST_INTERVAL_S = (3.0, 8.0)   # time between two gusts
 GUST_DURATION_S = (0.6, 1.5)   # duration of one gust

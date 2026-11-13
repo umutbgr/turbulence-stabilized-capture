@@ -44,9 +44,7 @@ public:
     attitude_estimator_(
       declare_parameter<double>("horizon_time_constant_s", 3.0),
       declare_parameter<double>("horizon_accel_tolerance", 0.15)),
-    rotation_stabilizer_(
-      declare_parameter<double>("rotation_smoothing_alpha", 0.15),
-      declare_parameter<bool>("level_horizon", true))
+    rotation_stabilizer_(declare_rotation_config())
   {
     const std::string mode = declare_parameter<std::string>("stabilization_mode", "gyro_homography");
     if (mode != "gyro_homography" && mode != "roll_fusion") {
@@ -90,8 +88,11 @@ public:
       level_horizon_ = false;
     }
 
+    // Reliable: a 1280x960 image is ~3.7 MB, and with best effort Fast DDS
+    // lost about 20% of them (one lost fragment drops the whole image). The
+    // bridge publishes reliable; the node is fast enough not to back it up.
     image_sub_ = create_subscription<sensor_msgs::msg::Image>(
-      camera_topic_, rclcpp::SensorDataQoS(),
+      camera_topic_, rclcpp::SensorDataQoS().reliable(),
       std::bind(&TurbulenceStabilizationNode::on_image, this, std::placeholders::_1));
 
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
@@ -113,6 +114,9 @@ public:
     horizon_roll_pub_ = create_publisher<std_msgs::msg::Float64>("~/horizon_roll_rad", 10);
     rotation_correction_pub_ =
       create_publisher<std_msgs::msg::Float64>("~/rotation_correction_rad", 10);
+    // > 0: the crop window left the input frame by this many pixels, so
+    // replicated border pixels are visible in the output.
+    crop_overshoot_pub_ = create_publisher<std_msgs::msg::Float64>("~/crop_overshoot_px", 10);
 
     RCLCPP_INFO(
       get_logger(), "turbulence_stabilization_node started (mode=%s, camera=%s, imu=%s)",
@@ -120,6 +124,24 @@ public:
   }
 
 private:
+  RotationStabilizerConfig declare_rotation_config()
+  {
+    using Smoothing = RotationStabilizerConfig::Smoothing;
+    const auto smoothing = declare_parameter<std::string>("rotation_smoothing", "crop_aware");
+    if (smoothing != "crop_aware" && smoothing != "ema") {
+      throw std::invalid_argument("rotation_smoothing must be crop_aware or ema");
+    }
+    return {
+      .smoothing = smoothing == "ema" ? Smoothing::kEma : Smoothing::kCropAware,
+      .ema_alpha = declare_parameter<double>("rotation_smoothing_alpha", 0.15),
+      .level_horizon = declare_parameter<bool>("level_horizon", true),
+      .crop = declare_parameter<double>("output_crop", 0.8),
+      .inner_region = declare_parameter<double>("crop_inner_region", 0.9),
+      .decay = declare_parameter<double>("crop_decay", 0.95),
+      .beta = declare_parameter<double>("crop_beta", 2.0),
+    };
+  }
+
   void on_imu(const sensor_msgs::msg::Imu::SharedPtr msg)
   {
     const double stamp = rclcpp::Time(msg->header.stamp).seconds();
@@ -311,13 +333,17 @@ private:
       return 0.0;
     }
     const Eigen::Quaterniond camera = *body * body_from_optical_;
-    const cv::Matx33d h = rotation_stabilizer_.update(camera, camera_matrix(image.size()));
+    const cv::Matx33d h =
+      rotation_stabilizer_.update(camera, camera_matrix(image.size()), image.size());
     cv::warpPerspective(
       image, stabilized, h, image.size(), cv::INTER_LINEAR, cv::BORDER_REPLICATE);
 
     std_msgs::msg::Float64 correction_msg;
     correction_msg.data = rotation_stabilizer_.correction_angle_rad();
     rotation_correction_pub_->publish(correction_msg);
+    std_msgs::msg::Float64 overshoot_msg;
+    overshoot_msg.data = rotation_stabilizer_.edge_overshoot_px();
+    crop_overshoot_pub_->publish(overshoot_msg);
     return rotation_stabilizer_.correction_angle_rad();
   }
 
@@ -466,6 +492,7 @@ private:
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr translation_jitter_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr horizon_roll_pub_;
   rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr rotation_correction_pub_;
+  rclcpp::Publisher<std_msgs::msg::Float64>::SharedPtr crop_overshoot_pub_;
 
   RollRateFusionFilter roll_filter_;
   FrameMotionEstimator motion_estimator_;

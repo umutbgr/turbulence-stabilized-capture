@@ -665,7 +665,7 @@ the fix changed, and how it was checked).
 
 5. **pyright-lsp plugin installed, but no language server**
    - Error: `which pyright-langserver` → not found (plugin needs the binary).
-   - Cause: the plugin only configures Claude Code; the server is separate.
+   - Cause: the plugin only configures the editor client; the server is separate.
    - Fix: `npm install -g pyright`.
    - Result: `~/.npm-global/bin/pyright-langserver` exists (on PATH).
 
@@ -741,3 +741,1219 @@ the fix changed, and how it was checked).
 **Open:** the live SITL A/B measurement (both modes on the same camera
 stream, jitter measured in the output images) could not run because of
 item 4. To do after the reboot.
+
+## 2026-10-13 — Live SITL A/B: gyro_homography vs roll_fusion
+
+The open item of 2026-10-12. After the reboot `nvidia-smi` works (595.99),
+and Gazebo and PX4 start normally (the stale-socket cleanup of step 0 ran
+on a clean start without problems).
+
+- **Setup:** `./scripts/test_env.sh medium --takeoff --no-qgc --no-display`
+  (node in the default `gyro_homography` mode), plus a second node
+  `stab_roll_fusion` with `stabilization_mode:=roll_fusion`, same
+  `params.yaml`, same camera and IMU topics. Measured with
+  `/usr/bin/python3 scripts/measure_jitter.py 60 /camera/image_raw
+  /turbulence_stabilization_node/stabilized /stab_roll_fusion/stabilized`.
+  Wind was changed with `test_env.sh --wind <level>`.
+- **Measurement fix:** `measure_jitter.py` now compares only consecutive
+  frames (header stamp gap < 1.5x the median frame period of the first
+  topic) and prints `pairs=kept/total`. Reason: see error 4 below.
+- **Results (only the runs after that fix count), RMS frame-to-frame
+  jitter, mean of the runs:**
+
+  | wind (runs) | raw roll | gyro_homography | roll_fusion | raw transl. | gyro_homography | roll_fusion |
+  |---|---|---|---|---|---|---|
+  | medium, 8 m/s (3) | 0.588 deg | 0.171 deg (-71%) | 0.341 deg (-42%) | 13.25 px | 11.14 px (-16%) | 11.27 px (-15%) |
+  | low, 3 m/s (2) | 0.073 deg | 0.029 deg (-61%) | 0.034 deg (-53%) | 1.90 px | 1.62 px (-15%) | 1.49 px (-21%) |
+
+  Single runs, medium: gyro_homography roll 0.155 / 0.184 / 0.174 deg,
+  roll_fusion 0.384 / 0.325 / 0.313 deg, raw 0.607 / 0.614 / 0.543 deg.
+  The first (unfiltered) medium run happened to have equal frame counts
+  for both modes (976 / 984) and agrees: raw 0.859, gyro_homography 0.270,
+  roll_fusion 0.521 deg.
+- **Reading:** live, the gyro method removes clearly more roll jitter than
+  roll_fusion. Translation is equal for both and only 15-20% lower than raw
+  (the demo showed ~65%): the live sway is not a clean sine and the drone
+  also translates, which a rotation-only correction does not remove.
+  Details and caveats also in `docs/optimization_plan.md`.
+- **Merge into `main`:** not done. Waiting for the user's decision (see
+  open items).
+
+### Error log (every error hit in this session)
+
+1. **Drone flipped at `high` wind, then Gazebo crashed**
+   - Error: PX4: `Gyro 0 clipping, not safe to fly!`, `Attitude failure
+     (roll)`, `Failsafe: blind land`; Gazebo: `Aliasing on motor [0] might
+     occur`, `ODE INTERNAL ERROR 1: assertion "aabbBound >= dMinIntExact
+     && aabbBound < dMaxIntExact" failed`, then Ogre
+     `AxisAlignedBox::setExtents` assertion; the server process died. The
+     meter showed hundreds of `fail`, then `no data`.
+   - Cause (likely, not proven): the uncommitted change to
+     `scripts/inject_wind.py` (2026-10-11, clock-driven, one message per
+     physics step) applies about 97% of the wind force; the committed
+     50 Hz version applied about 21% (both numbers from the uncommitted
+     `scripts/measure_wind_force.py`). The wind levels were not changed, so
+     `high` (14 m/s) now pushes about 4-5x harder than when the levels were
+     chosen, and the x500 cannot hold it. The broken pose then made the
+     physics and rendering assert.
+   - Fix: none in the code. Stopped everything, restarted at `medium`;
+     `high` not measured.
+   - Result: open. Needs a decision: retune the wind levels for the
+     corrected force, or keep `high` as a "too strong" level.
+
+2. **My `pkill` killed its own shell again** (exit 144)
+   - Error: exit code 144 when restarting the `roll_fusion` node.
+   - Cause: `pkill -f "[_]_node:=stab_roll_fusion"`: the bracket trick
+     protects the pattern itself, but the same command line also contained
+     `__node:=stab_roll_fusion` in the following `nohup ros2 run`, which
+     matched. Same trap as error 9 of 2026-10-12.
+   - Fix: find the PID with `pgrep` and kill it in a separate command, never
+     in the same command line that restarts the process.
+   - Result: the node was gone (checked with `pgrep`); restarted cleanly.
+
+3. **Restart command "hung" for 400 s**
+   - Error: `./scripts/test_env.sh medium ... | grep ...` did not return;
+     moved to the background by the tool timeout.
+   - Cause: my pipe. The PX4 subshell started by `test_env.sh` inherits
+     stdout and keeps the pipe open, so `grep` never sees EOF. The script
+     itself had finished ("Ready." was printed). Not a script bug: with
+     output redirected to a file the same command returned normally.
+   - Fix: redirect the output to a file instead of piping it.
+   - Result: environment was up and correct.
+
+4. **First A/B numbers were wrong: stabilized looked worse than raw in
+   translation** (my measurement mistake)
+   - Error: e.g. medium: raw 18.07 px, gyro_homography 34.17 px,
+     roll_fusion 24.63 px; frame counts raw 1282, gyro_homography 353,
+     roll_fusion 646.
+   - Cause: `measure_jitter.py` (Python, one thread, three image topics,
+     best-effort QoS) drops many frames, more on the stabilized topics, and
+     a different number for each. It then compared frames that were 2-4
+     frames apart, which shows 2-4 frames of motion. The comparison was not
+     fair between the topics.
+   - Fix: count only pairs whose header stamp gap is below 1.5x the frame
+     period (see above).
+   - Result: with the fix both modes are below raw in translation and the
+     runs agree with each other. The 7 runs before the fix (5 medium, 2
+     low; 2 high runs that failed) are not used in the table.
+
+5. **`gyro_homography` node publishes fewer frames** (found, not fixed)
+   - Error: `ros2 topic hz`, measured twice in alternating order: camera
+     23.5-26.7 Hz, `gyro_homography` 17.3-18.1 Hz, `roll_fusion` 18.9-23.8
+     Hz. The gyro node used less CPU (54%) than the roll_fusion node (63%).
+   - Cause: not known. The low CPU use suggests dropped input messages
+     (single-threaded executor, image and IMU on SensorDataQoS) rather than
+     slow processing; `ros2 topic hz` in Python can also lose frames itself.
+   - Fix: none yet.
+   - Result: open. Next step: count received and published frames inside
+     the node (or use `ros2 topic hz` from C++ / `--use-wtime`) to see
+     where the frames are lost.
+
+6. **Second node started with a different `use_sim_time`** (my mistake,
+   caught before measuring)
+   - Error: `ros2 param get /turbulence_stabilization_node use_sim_time` →
+     False, while I had started `stab_roll_fusion` with `use_sim_time:=true`.
+   - Cause: I assumed the launch file sets sim time; it does not.
+   - Fix: restarted the second node without that parameter.
+   - Result: both nodes on the same settings; all measurements were taken
+     after that.
+
+**Open:**
+- Merge `gyro-homography` into `main`? Roll result clearly better live;
+  translation equal; the node publishes fewer frames (error 5).
+- Error 5 (frame rate of the gyro node).
+- Error 1 (wind levels vs the corrected force in `inject_wind.py`;
+  `inject_wind.py` and `measure_wind_force.py` are still uncommitted).
+
+## 2026-10-13 — Red square landing test (SITL, low wind)
+
+`./scripts/test_env.sh low --landing` (QGC and windows on; stabilization
+node in `gyro_homography` mode). Note: low wind now with the uncommitted,
+clock-driven `inject_wind.py` (full force, see the entry above).
+
+- Lander: PX4 connected → arm → takeoff to 8 m → offboard search → 3 red
+  squares seen, aligned to the nearest (5.6 m away at the start) →
+  "Centered at 0.99 m: LAND" about 20 s after offboard → landed, disarmed.
+- Final position from Gazebo: (4.996, 2.960) m; pad center (5, 3) →
+  **4 cm off the center** of the 1.2 m pad. Lander estimate at the hand-over
+  to LAND: 0.2-0.8 cm.
+- No errors or warnings in `logs/lander.log`.
+- Environment left running for the user.
+
+## 2026-10-16 — `gyro-homography` merged into `main`
+
+- On the user's OK after the 2026-10-13 live A/B: fast-forward of `main`
+  to `be635cf` (`git fetch . gyro-homography:main`), then switched to
+  `main`. Nothing pushed.
+- The uncommitted changes (`LOG.md`, `docs/optimization_plan.md`,
+  `scripts/inject_wind.py`, `scripts/measure_jitter.py`,
+  `scripts/measure_wind_force.py`, `landing/weights/red_square.pt`) were
+  carried over to `main` unchanged and are still uncommitted.
+- No errors.
+
+## 2026-10-16 — Debugging: frame drops found and fixed, smoothing analysed
+
+SITL `medium` (8 m/s) with `--takeoff`, 50 s rosbag (`/camera/image_raw`,
+`/imu`, stabilized output), analysed offline (scripts in the session
+scratchpad, not in the repo).
+
+**Findings**
+- Image/IMU time alignment is correct: optical flow vs gyro correlate best
+  at 0 ms lag (yaw 0.996, pitch 0.935). No latency fix needed.
+- The camera motion is dominated by a slow yaw sway: yaw std 11.4 deg
+  (range -54..+22 deg over the run), rate peak ~0.45 Hz; pitch std 4.3,
+  roll std 3.6 deg. Raw per-frame jitter: yaw 1.08, pitch 0.49, roll 0.41
+  deg/frame (from the gyro).
+- The current smoothing (per-frame SLERP EMA, alpha 0.15 at 30 fps) passes
+  most of a 0.45 Hz sway: replay on the recorded IMU gives yaw -21%,
+  pitch -37%; roll -84% (roll is locked by level_horizon). This matches the
+  live measurement (translation only -9..-16%) and is the reason, not a bug.
+  It already needs a correction of 11.4 deg (p95), max 17 deg; no crop or
+  limit exists, so the edges are smeared (`BORDER_REPLICATE`).
+- Replay of alternatives (jitter yaw / pitch deg per frame, correction p95):
+  current 0.85 / 0.31, 11.4 deg; EMA 0.05: 0.46 / 0.16, 18.4 deg;
+  EMA 0.02: 0.21 / 0.08, 20.5 deg; Gaussian with 15 frames (0.5 s)
+  lookahead: 0.46 / 0.15, 12.1 deg; 30 frames lookahead, sigma 30:
+  0.18 / 0.08, 18.3 deg. A lookahead (delayed output) removes as much as a
+  much stronger causal filter with a smaller correction. Not changed yet:
+  needs a decision (latency vs smoothness, crop margin).
+
+### Error log
+
+1. **Node processed only ~80% of the camera frames** (error 5 of
+   2026-10-13)
+   - Error: in the bag, camera 1491 frames (30.3 Hz, no gaps), node
+     correction messages 1180; `ros2 topic hz` on the node output 25.7 Hz,
+     max gap 134 ms. Node main thread only ~13% CPU (~5 ms per frame).
+   - Cause: QoS. The bridge publishes images RELIABLE, the node subscribed
+     BEST_EFFORT (`SensorDataQoS`). With 3.7 MB images, Fast DDS drops a
+     sample when a fragment is lost. Proof: two `ros2 bag record` running
+     at the same time on `/camera/image_raw`, one best effort, one
+     reliable: 463 vs 575 frames in 19 s (-19.5%, same as the node).
+   - Fix: image subscription `SensorDataQoS().reliable()`
+     (`turbulence_stabilization_node.cpp`).
+   - Result: node output 30.3 Hz = camera rate, max gap 54 ms, std 5 ms.
+     Note: the stabilized output is still published best effort, so a
+     subscriber of it can lose frames the same way (the recorder lost 186 of
+     1180 before the fix); not changed.
+
+2. **`kill -TERM` failed: "No such process"**
+   - Error: `kill: (5922) - No such process` when stopping the old node.
+   - Cause: the earlier `kill -INT` had worked, the node only needed a few
+     seconds to shut down; my check ran too early.
+   - Fix: none needed; checked with `ps` that both processes were gone.
+   - Result: new node started cleanly.
+
+### Recommendations given to the user (how to stabilize better)
+
+- **Lookahead smoothing (recommended for capture):** delay the stabilized
+  output by N frames and smooth the camera orientation with a window that
+  also sees the future frames (e.g. Gaussian). With 15 frames (0.5 s) it
+  removes as much yaw/pitch jitter as EMA 0.05 (0.46 / 0.15 deg per frame)
+  but needs only 12.1 deg correction (p95) instead of 18.4. Cost: output
+  latency. Fine for recording; not for live control such as the landing
+  mode, which should keep the causal filter.
+- **Stronger causal filter only:** lower `rotation_smoothing_alpha` (0.05 or
+  0.02) removes more jitter but needs 18-20 deg (p95), up to 30-36 deg
+  correction, which a 1.74 rad lens cannot hide without a large crop.
+- **Crop margin and correction limit (needed with any option):** today
+  there is none and the edges are smeared by `BORDER_REPLICATE` already at
+  11 deg (p95). Either zoom in by a fixed margin, or clamp the correction so
+  the warped frame always covers the output.
+- **Smoothing per time, not per frame:** alpha is applied per frame, so the
+  cutoff changes with the frame rate (it did when ~20% of the frames were
+  lost). Mentioned as a side note.
+- **Test environment realism:** the ±11 deg, 0.45 Hz yaw sway is probably
+  caused by the full-force `inject_wind.py` (the torque also grew 4-5x).
+  A real drone would hardly yaw that much; the wind/torque levels should be
+  retuned before judging the stabilizer on yaw.
+- **Stabilized output QoS:** still best effort; a subscriber can lose
+  frames the same way as the node did (error 1 above).
+
+**Open (decisions asked from the user):**
+1. Is ~0.5 s output delay acceptable for capture (lookahead), with the
+   landing mode kept on the causal filter?
+2. Edges: crop (zoom) or a limit on the correction angle?
+3. Lower the wind/torque levels for the corrected force?
+- The QoS fix in `turbulence_stabilization_node.cpp` is not committed yet.
+- SITL environment (medium wind) left running.
+
+## 2026-10-16 — Question: binary mask (target white, everything else black)?
+
+Question from the user: would it help to turn every object except the
+target black and the target white for the image processing? Answer given
+(no code changed):
+
+- **Stabilization: no.** `gyro_homography` does not use the image content
+  at all (gyro only). `roll_fusion` and `measure_jitter.py` need texture
+  over the whole scene (LK features); a black background would remove
+  those features and make them worse.
+- **Landing, as a replacement for YOLO: no.** `worlds/landing_test.sdf`
+  has red distractors on purpose (red circles, triangles, a rectangle). A
+  red color mask makes all of them white, so shape checks (4 corners,
+  square aspect, size vs altitude) would have to rebuild what YOLO already
+  does. Color thresholds are also fragile under real light, shadow and
+  white balance.
+- **Landing, as a refinement inside the YOLO box: possibly yes.** Threshold
+  red only inside the locked box and take the mask centroid (image
+  moments) or fit the square's corners: a more precise center than the
+  box center, and the corners also give the pad's yaw. Current result is
+  already 4 cm off the center, so the gain is small in SITL; more useful
+  close to the ground, where the pad fills the image and YOLO boxes get
+  less stable. Would need a test (center error with and without).
+
+## 2026-10-16 — Literature: reducing drone sway in software
+
+Request from the user: research papers on reducing the sway as far as
+software allows, list the methods with the paper next to each. No code
+changed. Read in full: Bell et al. 2014 (PDF text). The others only from
+abstracts / publisher pages / summaries (said so to the user).
+
+**At the source (flight control software)**
+- INDI attitude/position control, better gust rejection than PID
+  (Smeur, de Croon, Chu, "Adaptive INDI for attitude control of MAVs",
+  JGCD 2016; "Cascaded INDI for MAV disturbance rejection", Control
+  Engineering Practice 2018, 10 m/s wind tunnel exhaust test).
+- Disturbance (wind) estimator + feedforward in the position controller
+  (Hentzen et al., "Disturbance Estimation and Rejection for High-Precision
+  Multirotor Position Control", arXiv 1908.03166, 2019).
+- Learned online adaptation to wind (O'Connell et al., "Neural-Fly",
+  Science Robotics 2022).
+
+**In the image (EIS)**
+- Gyro rotation homography + calibrated gyro/camera time offset, focal
+  length, rolling shutter (Karpenko et al., Stanford tech report 2011).
+  What we already do, except rolling shutter (needed on a real camera).
+- Crop-aware non-linear filter with lookahead (Bell, Troccoli, Pulli,
+  ECCV 2014): crop window 80% of the frame, padding split into an inner
+  (static) and outer (movement) region; inside the inner region the virtual
+  camera's angular change decays (slerp to identity, d ~ 0.95); outside it
+  the velocity is pulled to the real one with alpha = 1 - w^beta (w =
+  protrusion); optional lookahead of a few frames (5 in their tests) nudges
+  the velocity early. Closest fit for our crop/limit problem.
+- L1-optimal camera path with crop constraints, linear programming
+  (Grundmann, Kwatra, Essa, CVPR 2011): offline / windowed, for recorded
+  video.
+- Intended motion from the control inputs (Aguilar, Angulo, EURASIP JIVP
+  2014; Kalman filter with a learned MAV model incl. control action, Neural
+  Processing Letters 2016): we have PX4 setpoints, so sway = measured -
+  commanded motion; useful without lookahead (landing mode).
+- MeshFlow, online with 1 frame latency, spatially varying motion (Liu et
+  al., ECCV 2016): for the residual translation/parallax a rotation-only
+  warp cannot remove.
+- Gyro + optical flow fusion with a network (Shi et al., "Deep Online
+  Fused Video Stabilization", WACV 2022).
+- Full-frame synthesis from neighbor frames instead of cropping (Liu et
+  al., "Hybrid Neural Fusion for Full-Frame Video Stabilization", ICCV
+  2021): offline, GPU-heavy.
+
+**Recommended order given to the user**
+1. Replace the EMA with the Bell et al. filter (crop margin + inner/outer
+   region, optional 5-frame lookahead); measure with the recorded bag.
+2. Retune wind/torque levels (the yaw sway is likely an artefact).
+3. Control-input intent for the landing mode.
+4. Later: MeshFlow-style flow for residual translation; flight-side
+   (PX4 rate controller tuning / INDI) to cut the sway at its source.
+
+## 2026-10-16 — Question: test on the team's real drone, then revert?
+
+Question from the user: test this software on their Teknofest team's drone
+and put the old software back afterwards, or is a new drone needed?
+Answer given (no code changed):
+
+- **Reversible, no new drone needed.** The stabilization node does not
+  touch the flight controller: it runs on a companion computer, only reads
+  camera + IMU and publishes a new image. Not running it = old state.
+- **Back up before the test:** PX4 parameters (QGC > Parameters > Tools >
+  Save to file), the PX4 firmware version, and an image of the companion
+  computer's SD card / disk. Restore = load the parameter file, flash the
+  same firmware, write the image back.
+- **What really carries risk:** `landing/red_square_lander.py` (offboard
+  commands) and any PX4 tuning (rate controller / INDI). Test those last,
+  low, with an RC kill switch and manual takeover ready.
+- **Work needed for real hardware:** IMU source (PX4 via uXRCE-DDS
+  publishes px4_msgs, not sensor_msgs/Imu: needs a small adapter, or the
+  camera's own IMU), camera calibration (`camera_info`), camera-IMU time
+  offset (in SITL 0 ms; on real hardware it must be measured), mount
+  orientation (`camera_mount_rpy`), rolling shutter, and the CPU cost of
+  a full 1280x960 warp on the companion computer.
+- Order suggested: 1) node only, on the ground, drone in hand; 2) hover
+  with recording (rosbag), stabilization judged offline; 3) only then the
+  lander.
+
+## 2026-10-16 — Bell et al. (ECCV 2014) filter: offline prototype
+
+Python prototype (session scratchpad, `bell_proto.py`) of the crop-aware
+non-linear filter, causal (no lookahead), on the recorded IMU with a Python
+port of `AttitudeEstimator` and `level_horizon`. Crop 80% of the frame,
+inner region 90% (padding split in half), decay 0.95, alpha = 1 - w^beta.
+"Edge visible" = a point of the 80% crop window falls outside the input
+frame (the smeared `BORDER_REPLICATE` border would be seen even after a
+1.25x zoom).
+
+| run | method | jitter pitch / yaw / roll (deg/frame) | edge visible |
+|---|---|---|---|
+| medium 8 m/s (bag of the debugging entry) | raw | 0.490 / 1.075 / 0.415 | 0% |
+| | EMA 0.15 (current) | 0.308 / 0.847 / 0.149 | 40.6%, max 336 px |
+| | EMA 0.05 | 0.161 / 0.456 / 0.079 | 70.1%, max 1149 px |
+| | Bell beta 1 | 0.461 / 1.067 / 0.204 | 24.3%, max 45 px |
+| | Bell crop 0.7, inner 0.85 | 0.429 / 1.021 / 0.192 | 12.4%, max 49 px |
+| low 3 m/s (new 44 s IMU-only bag) | raw | 0.063 / 0.130 / 0.061 | 0% |
+| | EMA 0.15 (current) | 0.036 / 0.098 / 0.002 | 0% |
+| | EMA 0.05 | 0.016 / 0.050 / 0.001 | 0% |
+| | Bell beta 2 | 0.001 / 0.004 / 0.000 | 0% |
+
+Reading: when the sway fits in the crop margin (low wind), the Bell filter
+holds the view like a tripod (~97-100% less jitter, no edge). At medium
+wind the yaw sway (±11 deg) is larger than the margin (~13 deg horizontal
+at 80% crop), so the filter mostly follows the camera and removes little;
+it still keeps the edge out far better than the EMA. The current EMA shows
+the frame edge in 40% of the medium-wind frames. Medium wind therefore
+needs either a smaller sway (wind/torque retune, see the debugging entry)
+or a larger crop.
+
+### Error log
+
+1. **Prototype: raw video reported "crop outside" in 3.8% of frames**
+   - Error: impossible value for an unwarped image.
+   - Cause: my check used `> 0` on a value that is exactly 0 at the crop
+     border (float noise).
+   - Fix: replaced by a separate frame-edge check (see 3).
+   - Result: raw 0%.
+2. **Prototype: wrong start attitude**
+   - Error: EMA roll jitter 0.199 instead of ~0.065 of the first replay;
+     all methods "outside" in 100% of frames.
+   - Cause: I took the initial tilt from the first 50 accelerometer
+     samples (drone accelerating, ~9 deg off) and then integrated the
+     gyro only, so the error stayed.
+   - Fix: Python port of `AttitudeEstimator` (Mahony, same gains).
+   - Result: attitude as in the node.
+3. **Prototype: "edge visible" was 100% for every filter**
+   - Error: also without levelling (diagnosed: median protrusion 0.64 for
+     EMA without level).
+   - Cause: the report measured how far the crop polygon left the crop
+     rectangle itself (inner = crop), not the input frame.
+   - Fix: `outside()` checks the points against the frame [0,W]x[0,H].
+   - Result: plausible values (table above).
+
+**Open (decisions asked from the user):** implement the filter in the C++
+node (as a new smoothing option, EMA kept for comparison)? Output zoom
+1.25x (80% crop) acceptable? Retune the wind/torque levels first?
+
+## 2026-10-16 — Crop-aware filter in C++, 80% crop, wind torque retuned
+
+User asked for all three steps in order, in modern C++.
+
+**1) Bell et al. filter in C++** (uncommitted)
+- Package switched to C++20 (`CMAKE_CXX_STANDARD 20`); builds without
+  warnings.
+- `RotationStabilizer` now takes a `RotationStabilizerConfig` (designated
+  initializers): `smoothing` (`kCropAware` default, `kEma`), `ema_alpha`,
+  `level_horizon`, `crop`, `inner_region`, `decay`, `beta`; invalid values
+  throw. `update()` takes the image size; new `edge_overshoot_px()`.
+- Node parameters: `rotation_smoothing` (crop_aware | ema), `output_crop`
+  (0.8), `crop_inner_region` (0.9), `crop_decay` (0.95), `crop_beta` (2);
+  new topic `~/crop_overshoot_px` (> 0: border pixels visible).
+- Tests (gtest, `test/test_rotation_stabilizer.cpp`, 5 tests, all pass):
+  small sway held still (< 10% of raw jitter, edge never visible), large
+  smooth pan followed inside the frame, crop zoom maps the window to the
+  full frame, invalid config rejected, EMA without crop accepted. Checked
+  that the first test fails with the EMA (0.155 vs limit 0.022 deg/frame).
+- Demo unchanged on purpose (EMA, no crop): same numbers as before (roll
+  97.7%, translation 63.9%, medium textured).
+
+**2) 80% crop:** `output_crop: 0.8` (1.25x zoom), for both smoothers.
+
+**3) Wind torque retuned**
+- Cause found by measurement: the rotational turbulence torque, not the
+  drag force, made the yaw sway. `TORQUE_ARM` 0.25 -> 0.05 m (x0.2, i.e.
+  about the effective torque of the old 50 Hz script, ~21%, at which the
+  levels were chosen). The drag force stays at full (physical) value.
+- Sway (IMU, Mahony, 40 s, yaw detrended), std yaw / pitch / roll:
+  medium before 11.0 / 4.2 / 4.5 deg; medium after 1.7 / 3.4 / 1.7 deg;
+  high after 9.5 / 8.9 / 7.5 deg, flew > 40 s, no failsafe in any log,
+  Gazebo alive (open error 1 of 2026-10-13: no longer reproduced).
+
+**Live A/B (two nodes on the same camera/IMU, both 80% crop)**
+
+| wind | output | jitter roll / yaw / pitch (deg/frame, flow) | edge visible |
+|---|---|---|---|
+| low | raw | 0.073 / 0.208 / 0.059 | - |
+| low | EMA 0.15 | 0.026 / 0.148 / 0.036 | 0% |
+| low | crop_aware | 0.006 / 0.007 / 0.006 | 0% |
+| medium (new torque) | raw | 0.169 / 0.297 / 0.159 | - |
+| medium | EMA 0.15 | 0.044 / 0.232 / 0.167 | 12.4% |
+| medium | crop_aware | 0.049 / 0.280 / 0.177 | 24.3% |
+
+Few stabilized pairs per run (100-140; the recorder loses best-effort
+output frames), the edge numbers come from the nodes (~1000 frames).
+
+**Why crop_aware is worse at medium wind:** in the crosswind the drone
+leans ~7 deg (roll correction mean -7.1, std 3.0 deg). `level_horizon`
+turns the image back by that, which uses most of the crop margin; the
+filter cannot move the levelled roll, so its protrusion signal stays > 0
+and it neither holds still nor follows cleanly. Offline on the same IMU:
+
+| medium | jitter pitch / yaw | edge visible |
+|---|---|---|
+| EMA, level, crop 0.8 | 0.151 / 0.161 | 13.6% |
+| crop_aware, level, crop 0.8 | 0.178 / 0.196 | 58.3% |
+| crop_aware, NO level, crop 0.8 | 0.121 / 0.127 | 0% |
+| EMA, level, crop 0.7 | 0.151 / 0.161 | 0% |
+| crop_aware, level, crop 0.7 | 0.165 / 0.181 | 25.5% |
+
+(raw 0.176 / 0.207). At low wind every crop_aware variant is ~99% better
+than raw with no edge.
+
+### Error log
+
+1. **My shell was killed again (exit 144)**
+   - Error: exit 144 on `sed ... inject_wind.py ...; ./scripts/test_env.sh --wind medium`.
+   - Cause: `test_env.sh --wind` kills the wind process by a command-line
+     pattern; my own command line contained `inject_wind.py`. Same trap
+     as 2026-10-12 / 2026-10-13.
+   - Fix: ran the wind change as a separate command.
+   - Result: the `sed` had applied (checked); wind restarted.
+2. **Demo aborted: `inner_region must be in [crop, 1]`**
+   - Cause: my validation checked the inner region also for the EMA, so
+     `crop = 1.0` with the default inner 0.9 threw.
+   - Fix: test `EmaWithoutCropIsValid` first (failed), then the check only
+     for `kCropAware`.
+   - Result: 5/5 tests pass, demo runs with the old numbers.
+3. **Evaluation script read the wrong bag** (`IndexError`)
+   - Cause: I imported `motion` from my `extract.py`, which runs its whole
+     script on import.
+   - Fix: copied the function into the evaluation script.
+   - Result: evaluation ran.
+4. **`NameError: R` in the sway script**
+   - Cause: I copied the Mahony function without its scipy import.
+   - Fix: added the import. Result: ran.
+
+**Open (decision asked from the user):** the default (crop_aware +
+level_horizon) is worse than the EMA at medium wind. Options: crop_aware
+without horizon levelling; EMA with level and crop 0.7; or levelling that
+only uses the margin left (new work). Nothing committed yet. Note: the
+lander also subscribes to the camera best effort (same ~20% frame loss as
+the node had); not changed.
+
+## 2026-10-16 — Margin-aware horizon levelling: three attempts, stopped
+
+User chose "level the horizon only as far as the crop margin allows".
+Three attempts, each measured; stopped after the third (systematic
+debugging rule) to decide with the user.
+
+1. **Level after the filter, clamped per frame (bisection on the turn
+   about the optical axis so the window stays in the frame).** Tests:
+   7 deg lean fully levelled, 25 deg partly, no edge. Live medium: edge 0%,
+   but roll jitter 0.216 deg/frame vs raw 0.145 (EMA 0.035): the clamp
+   changes every frame when the margin is short, the image rolls.
+   Reproduced in a new test assertion (output step RMS < half of raw):
+   0.185 vs limit 0.061.
+2. **Level gradually inside the filter state (5% of the tilt per frame,
+   scaled by 1 - w).** Smooth, but: 7 deg lean: jitter 0.078 vs limit
+   0.061 (raw 0.121); 25 deg lean: overshoot up to 0.18 px. Trace: a 7 deg
+   correction keeps the crop window in the outer band (overshoot about -30
+   px, the inner boundary is at -48 px), so the filter follows the camera,
+   including its roll sway.
+3. **Same with crop 0.7 / inner 0.85 (live, third node).** Medium wind,
+   jitter roll / yaw / pitch: raw 0.151 / 0.265 / 0.135; crop 0.8:
+   0.170 / 0.259 / 0.142, edge 0%; crop 0.7: 0.127 / 0.197 / 0.132, edge
+   0%; EMA (crop 0.8): 0.039 / 0.202 / 0.125, edge 7.4%. 70-115 pairs per
+   output.
+
+**Root cause (geometry, not a code bug):** at medium wind the camera
+leans ~7 deg with ±3 deg roll sway. Keeping the horizon level needs a
+roll correction of up to ~13 deg at the peaks; at 80% crop a corner then
+leaves the frame (384 cos 13 + 512 sin 13 = 489 > 480 px). The margin used
+for levelling is not available to hold the view still, and the filter
+cannot hold roll still and level it at the same time.
+
+Current code state: attempt 2 (gradual levelling), 2 of 7 tests fail
+(`LeanWithinMarginIsLevelled` jitter, `LeanBeyondMarginIsLevelledPartly`
+0.18 px overshoot). Not committed. Waiting for the user's decision.
+
+## 2026-10-16 — Decision: crop_aware without horizon levelling (final)
+
+User chose "crop_aware, horizon lock off" over EMA + level + 70% crop.
+
+- Code: the levelling code was removed from the crop-aware path (the
+  filter runs on the plain camera orientation). `level_horizon` still
+  works for `ema` and `roll_fusion`; documented in the header and
+  `params.yaml`.
+- Tests: the two levelling tests were replaced by
+  `LeanWithSwayIsHeldStill` (7 deg lean + sway: output jitter < 10% of
+  raw, border never visible). 6/6 gtest pass. Demo numbers unchanged.
+- Lint: the package already failed copyright (all files), flake8/pep257
+  (launch file) and uncrustify (5 files) before this work. My new issues
+  (uncrustify indent in `rotation_stabilizer.cpp`, include order in the
+  test) fixed; no new lint failures from this work.
+- Docs: new section "Crop-aware smoothing, 80% crop" in
+  `docs/optimization_plan.md` (added, nothing removed). The "Next steps"
+  checklist was not edited (items "Add unit tests" and "crop/limit for
+  large corrections" are now partly done; ticking them needs the user's
+  OK). `inject_wind.py`: the TORQUE_ARM comment explains the change.
+- Final live check, medium wind, ONE stabilizer node (jitter roll / yaw /
+  pitch, deg/frame): raw 0.139 / 0.289 / 0.142; crop_aware 0.092 / 0.183 /
+  0.111 (-34 / -37 / -22%), border visible 0% of 1248 frames. Offline
+  replay on the same IMU: -49 / -40 / -34%, EMA -81 / -24 / -15% (roll
+  locked by levelling) with the border visible in 2.9%.
+
+### Error log
+
+1. **Live A/B with three nodes showed crop_aware no better than raw**
+   (my measurement setup)
+   - Error: roll 0.178 vs raw 0.152 deg/frame; node processed 977 of 1128
+     camera frames.
+   - Cause: three stabilizer nodes plus a 4-image-topic recorder overloaded
+     the machine; the nodes dropped frames. With one node and fewer
+     recorded topics: 1248/1268 frames processed, results as expected and
+     consistent with the offline replay on the same IMU.
+   - Fix: measured one node at a time.
+   - Result: see the final numbers above.
+2. **A stopped node kept running** (`stab_crop70`)
+   - Error: still in `ros2 node list` after `kill -INT` of its `ros2 run`
+     wrapper.
+   - Cause: the interrupt went to the wrapper process only, not to the
+     node process itself.
+   - Fix: interrupted the node PID; checked with `ps`.
+   - Result: gone.
+
+**Open:** commit (without LOG.md and `red_square.pt`)? The lander still
+subscribes to the camera best effort (~20% frame loss, like the node had).
+
+## 2026-10-16 — Summary: what each fix solved, what it caused, how that was solved
+
+Asked by the user: one place that shows the chain of problems of today.
+
+| # | Problem | Fix | Problem the fix caused / revealed | How that was solved |
+|---|---|---|---|---|
+| 1 | Node processed only ~80% of the camera frames (17-25 Hz vs 30 Hz) | Image subscription reliable instead of best effort (Fast DDS dropped 3.7 MB images on a lost fragment) | None seen: 30.3 Hz, CPU low. Revealed: the stabilized output and the lander are still best effort, so a recorder (and the lander) still lose frames | Measurements use only consecutive frame pairs; output and lander QoS not changed (open) |
+| 2 | EMA smoothing removed little sway (yaw -21%) and showed the smeared border (`BORDER_REPLICATE`) in 40% of medium-wind frames | Bell et al. (ECCV 2014) crop-aware filter in C++ + 80% crop | (a) At medium wind it removed almost nothing: the ±11 deg yaw sway was larger than the crop margin | (a) Led to #3: the sway was a test-environment artefact |
+| | | | (b) 1.25x zoom: 20% of the field of view lost | (b) Accepted by the user |
+| | | | (c) Demo aborted: my config check rejected EMA with crop 1.0 | (c) Test first, then the check only for crop_aware |
+| | | | (d) With `level_horizon`, the ~7 deg crosswind lean used up the crop margin: border visible in 24% (live) / 58% (offline) of medium frames, worse than the EMA | (d) See #4 |
+| 3 | Rotational turbulence torque made a ±11 deg yaw sway (full force since the clock-driven `inject_wind.py`) | `TORQUE_ARM` 0.25 -> 0.05 m (the effective level the presets were chosen with) | None seen. Also solved: `high` wind no longer flips the drone / crashes Gazebo (open error 1 of 2026-10-13) | - |
+| 4 | Horizon levelling vs crop margin in crop_aware (#2d) | Attempt 1: level after the filter, clamped per frame | Image rolled: roll jitter worse than raw (0.216 vs 0.145) | Attempt 2 |
+| | | Attempt 2: level gradually inside the filter state | Window stayed in the outer band, the filter followed the camera incl. its roll sway | Attempt 3 |
+| | | Attempt 3: same with 70% crop | Still clearly worse than the EMA on roll | Stopped after 3 attempts (geometry: a 7 deg lean + ±3 deg sway needs up to ~13 deg roll correction, more than the 80% margin). User decided: no levelling in crop_aware; the horizon follows the slow lean without shaking |
+| 5 | Measuring the result | Live A/B with several nodes at once | Three nodes + recorder overloaded the machine; nodes dropped frames and crop_aware looked no better than raw | Measured one node at a time; checked live against the offline replay on the same IMU (consistent) |
+| 6 | Offline prototype (my bugs) | - | Float-equality border check, wrong start attitude, border check against the crop rectangle instead of the frame | All three fixed before any conclusion (Mahony port, frame-edge check) |
+| 7 | Package on C++17 | C++20 (user asked for modern C++) | None: builds without warnings, demo numbers unchanged | - |
+
+**Net result (live, one node):** low wind crop_aware ~-97% jitter, border
+0%; medium wind roll / yaw / pitch -34 / -37 / -22%, border 0% of 1248
+frames.
+
+**Trade-offs that remain (by decision):** horizon not levelled in
+crop_aware (EMA + level is still available and locks roll better: offline
+roll -81% but yaw/pitch only -24/-15% and border 2.9%); 20% field of view
+lost to the crop.
+
+**Still open:** stabilized output and lander camera subscription best
+effort; commit (without LOG.md and `red_square.pt`); "Next steps" checklist
+in `docs/optimization_plan.md` not ticked.
+
+## 2026-10-16 — Question: how accurate is it, ready to leave simulation?
+
+Answer given to the user (assessment, no code changed):
+
+**Measured accuracy (all in SITL)**
+- Stabilization (crop_aware, one node, live): low wind ~-97% frame-to-frame
+  jitter, border 0%; medium -34 / -37 / -22% (roll / yaw / pitch), border
+  0%. High wind not measured with the new filter. One ~40 s run per case.
+- Landing: 3.7 / 4.7 / 4 cm from the pad center (1.2 m pad), low wind
+  only, 3 logged flights. Medium/high wind not tested. YOLO mAP50 0.989 on
+  synthetic images only; red triangle false positive seen with an early
+  model; second arm after landing denied by PX4 (open).
+
+**What the simulation does not have (gaps to real hardware)**
+- IMU: Gazebo gyro noise std 0.00087 rad/s, no bias drift, no motor
+  vibration. Real MEMS gyros are noisier and see 100-200 Hz vibration.
+- Camera: global shutter, no motion blur, no lens distortion, exact
+  intrinsics, camera-IMU time offset 0 ms (measured). Real: rolling
+  shutter, blur, calibration and time offset to be measured.
+- IMU source: `sensor_msgs/Imu` from Gazebo; on PX4 hardware px4_msgs via
+  uXRCE-DDS (adapter needed).
+- Compute: desktop CPU/GPU; companion computer speed for the 1280x960 warp
+  and YOLO unknown.
+- YOLO never saw a real image.
+
+**Verdict:** stabilization node: ready for ground/bench and recorded-hover
+tests on the real drone (passive, cannot affect flight). Landing: not ready
+for real flight (needs medium-wind SITL tests, real training images,
+failsafe review, arming issue).
+
+## 2026-10-16 — End of day: open tasks and plan for tomorrow
+
+**State at the end of the day**
+- Branch `main` (fast-forwarded from `gyro-homography`, commit `b00e063`
+  on top). Nothing pushed.
+- Uncommitted: QoS fix, crop-aware filter (C++20, gtest), 80% crop,
+  `TORQUE_ARM` 0.05, `params.yaml`, `docs/optimization_plan.md` section.
+  Never commit `LOG.md`; `landing/weights/red_square.pt` changed, reason
+  unknown.
+- SITL environment (medium wind) was left running; stop with
+  `./scripts/test_env.sh --stop`.
+
+**Open tasks (waiting for a decision or not started)**
+1. Commit today's work (without `LOG.md` and `red_square.pt`). Needs the
+   user's OK.
+2. `red_square.pt`: find out why it changed (retrained on purpose?) before
+   committing or reverting it.
+3. Lander camera subscription is best effort (~20% frame loss, same as the
+   node had): one-line fix (`reliable`), then a landing test.
+4. Stabilized output is published best effort: recorders/consumers lose
+   frames; decide whether to make it reliable.
+5. `docs/optimization_plan.md` "Next steps": ticking "Add unit tests" and
+   "crop/limit for large corrections" (partly done) needs the user's OK.
+6. Landing PX4 "second arm denied" after landing (open since 2026-10-11).
+
+**Possible for tomorrow (suggested order)**
+1. Commit (items 1-2 above), then the lander QoS fix (item 3) with a
+   landing test at low wind.
+2. Landing at medium wind (never tested), 3+ flights, center error and
+   failsafes logged; then high wind.
+3. Stabilization at high wind with crop_aware (not measured yet); repeat
+   low/medium with more runs (one ~40 s run per case today), one node at a
+   time.
+4. Optional, crop_aware: lookahead of a few frames (Bell et al. used 5) for
+   recording use; measure with a bag.
+5. Preparation for the real drone (user's Teknofest drone, discuss first):
+   flight controller / companion computer type, IMU adapter px4_msgs ->
+   sensor_msgs/Imu (testable in SITL via uXRCE-DDS), camera calibration
+   plan, camera-IMU time offset measurement, backups (PX4 params,
+   firmware, SD image).
+6. Later: real images for the YOLO dataset; rolling shutter correction for
+   the real camera; flight-side sway reduction (PX4 tuning / INDI).
+
+## 2026-10-19 — Test run of all environments (findings only, nothing changed)
+
+Request: try the test environments and report the errors. No source file
+was changed. Runs: `colcon build` + `colcon test`; `test_env.sh low
+--takeoff`; `low --landing`; `medium --landing` (first time); `high
+--takeoff` (first time with crop_aware). All with `--no-qgc`. Environment
+stopped at the end.
+
+**Results**
+
+| case | result |
+|---|---|
+| build | OK (only setuptools dash-option deprecation from `stabilization_metrics_py`) |
+| gtest `test_rotation_stabilizer` | 6/6 pass |
+| stabilization, low wind (40 s) | roll RMS 0.020 → 0.003 deg/frame (-85%), translation 0.43 → 0.06 px (-86%; -89% after the 1.25x crop zoom correction) |
+| landing, low wind | landed, 3.6 cm from the pad center (Gazebo pose 5.032, 3.017 vs pad 5, 3) |
+| landing, medium wind | landed **0.82 m** from the pad center (4.214, 2.784), outside the 1.2 m pad |
+| stabilization, high wind (2 x 40 s) | roll -7% / -19%, translation -11% / -12% after zoom correction (raw px numbers: +11% / +10%); drone flew at 4.7-4.9 m, swaying about 0.7 m |
+
+### Error log (every error hit in this session)
+
+1. **81 lint test failures in `colcon test`**
+   - Error: `Summary: 114 tests, 0 errors, 81 failures, 13 skipped`:
+     copyright 14, cpplint 17, flake8 36 (Q000 double quotes, D205/D400),
+     pep257 4, uncrustify 5 files. cppcheck skipped (13).
+   - Cause: `ament_lint_auto` with `ament_lint_common` was already in the
+     committed `CMakeLists.txt`; the sources have no copyright header and
+     do not follow the ROS style. Style only, no functional test failed.
+   - Fix: not applied. Options: add copyright headers + run
+     `ament_uncrustify --reformat`, or exclude the style linters
+     (`AMENT_LINT_AUTO_EXCLUDE`). Needs the user's decision.
+   - Result: -
+
+2. **`test_env.sh` never returns when its output goes to a pipe**
+   - Error: `./scripts/test_env.sh low --takeoff --no-qgc | tail` hung
+     (tool timeout 300 s), although every step had started.
+   - Cause: step 2 runs `( cd "$PX4_ROOTFS" && PX4_SIM_MODEL=... nohup px4
+     ... & echo $! > px4_sitl.pid )`. The `&` puts the whole `cd && px4`
+     list in the background, so a bash child (same command line as
+     test_env.sh) waits for px4 (`/proc/<pid>/wchan` = `do_wait`) and keeps
+     the caller's stdout pipe open. `.run/px4_sitl.pid` holds that bash
+     PID, not px4's. In a terminal it is not noticed (the prompt returns);
+     `stop_env.sh` still kills px4 through its `pkill` pattern.
+   - Fix: not applied. Proposal: `( cd "$PX4_ROOTFS" || exit 1;
+     PX4_SIM_MODEL=... nohup "$PX4_BIN" -d > ... 2>&1 & echo $! > ... )`.
+   - Result: -. Worked around by redirecting the output to a file.
+
+3. **`stop_env.sh` killed the shell that ran it**
+   - Error: exit code 144 for a command that ran `test_env.sh --stop` and
+     later `measure_jitter.py ... /turbulence_stabilization_node/stabilized`
+     in the same shell.
+   - Cause: `pkill -f "[t]urbulence_stabilization_node"` matches every
+     command line containing that text, also a shell whose command line
+     names the output topic. The bracket trick only protects the pkill
+     command itself.
+   - Fix: not applied (rare in normal use). Possible: kill by the PID
+     file only, or a narrower pattern such as
+     `lib/turbulence_stabilization/[t]urbulence_stabilization_node`.
+   - Result: -. Worked around by separate commands.
+
+4. **Landing at medium wind misses the pad by 0.82 m**
+   - Error: lander printed `Centered at 0.97 m: LAND.` with `pad_dist_m`
+     0.117, but PX4 local position at LAND start was already 0.57 m from
+     the pad, and the drone drifted another 0.32 m during PX4 LAND
+     (ulog `2026-10-19/13_26_29.ulg`). Final 0.82 m. No YOLO loss after
+     lock (0 frames without a box in ALIGN/DESCEND).
+   - Cause (likely, magnitude checked, sign not checked):
+     `red_square_lander.py:291-292` turns the pixel offset into meters as
+     if the camera looked straight down; roll/pitch are not used (only
+     yaw is read from ATTITUDE). At 8 m/s the drone leans into the wind:
+     pitch +12.4 deg (20-5 s before LAND, 1.6 m) and +17.6 deg (last 5 s,
+     1.2 m) → bias about alt·tan(tilt) = 0.36-0.37 m. Second part: PX4
+     LAND descends the last ~1 m without the visual target and drifts.
+   - Fix: not applied. Proposal: rotate the camera ray by the attitude
+     (roll, pitch, yaw) before intersecting with the ground; then lower
+     `--land-alt` or keep the visual servo until touchdown at medium wind.
+   - Result: -
+
+5. **crop_aware stabilization weak at high wind**
+   - Error: see the table: only -7..-19% roll and about -11% translation;
+     `measure_jitter.py` fails on 134-234 of ~800 stabilized frames
+     (raw: 38-47).
+   - Cause: not investigated. Likely the rotations exceed the 20% crop
+     margin, so the filter follows the real motion (outer region).
+   - Fix: none yet.
+   - Result: -
+
+**Other observations (not errors)**
+- `measure_jitter.py` compares raw and stabilized pixels directly; the
+  stabilized image is zoomed 1.25x (`output_crop: 0.8`), so its
+  translation px are 25% too high. Roll is not affected.
+- Stabilized topic still loses ~25% of the frames at low wind (779 vs
+  1046 in 40 s): best-effort output, open item from 2026-10-16.
+- Node warns once at start: `image is 0.192 s newer than the latest IMU
+  sample` (0.096-0.112 s in the other runs). Startup only.
+- PX4 `Preflight Fail: No connection to the GCS` with `--no-qgc` until
+  takeoff.py sends heartbeats; Gazebo `gz_frame_id` SDF and libEGL warnings
+  come from PX4 models / GPU driver. Harmless.
+- Camera rate 22-28 Hz under load (frame period 32 ms low, 36 ms high).
+
+**Recommendations / open questions**
+1. Item 4 is the most important for the real drone: the tilt correction
+   in the lander. Fix + 3 landings at medium wind?
+2. Item 2: one-line fix in `test_env.sh` (OK?).
+3. Item 1: copyright header text and owner for the files? Or exclude the
+   style linters?
+4. Item 5: try a larger margin (`output_crop` 0.7) or measure the
+   correction size against the margin at high wind, one node at a time.
+5. `measure_jitter.py`: divide stabilized translation by the zoom
+   (or print it) so the numbers are comparable.
+
+## 2026-10-19 — Lander: camera tilt correction (item 4 above)
+
+User: "orta rüzgarda kırmızı noktaya tam iniş yapamadı" (the drone did not
+land exactly on the red pad at medium wind).
+
+**Change (`landing/red_square_lander.py`):** the pixel offset is no longer
+turned into meters as if the camera looked straight down. The camera ray
+(forward, right, down) is rotated to NED by roll, pitch and yaw at the
+image time and intersected with the ground. `Mav` keeps an ATTITUDE
+history (`att_hist`) and `att_at(t)` returns the nearest sample (20 Hz,
+nearest instead of interpolation so yaw does not wrap across +-pi).
+- Offline check: roll = pitch = 0 gives the same numbers as the old
+  formula (yaw 1.0: 0.3304 / 0.1444 both); pitch 15 deg with the pad
+  straight below → offset (0, 0) (old model: 0.32 m at 1.2 m).
+- `py_compile` OK. Pyright import/pymavlink warnings existed before.
+
+**Result, medium wind (8 m/s), 3 landings, fresh environment each,
+`--no-display`; error = Gazebo pose vs pad center (5, 3):**
+
+| run | error | from pad at LAND start | drift during PX4 LAND |
+|---|---|---|---|
+| before (1 run, earlier today) | 0.82 m | 0.57 m | 0.32 m |
+| 1 | 0.17 m | 0.09 m | 0.26 m |
+| 2 | 0.25 m | 0.23 m | 0.23 m |
+| 3 | 0.46 m | 0.29 m | 0.22 m |
+
+(PX4 columns from the ulogs `13_45_57`, `13_47_28`, `13_48_51.ulg`, local
+position, pad at north 3 / east 5; end values there 0.21 / 0.28 / 0.51 m.)
+All three on the pad (half width 0.6 m), mean 0.30 m; low wind is 3.6 cm.
+
+### Error log
+No new errors in this step (the runs used a scratch script that sends
+`test_env.sh` output to a file, see item 2 above).
+
+**Remaining causes (measured, not fixed)**
+1. LAND starts up to 0.25-0.29 m off: the "centered" test is
+   `pad_dist < max(0.25, 0.08 * alt)`, so at 1 m any offset below 0.25 m
+   counts as centered.
+2. PX4 LAND descends the last ~1 m in 1.4 s without the camera and drifts
+   0.22-0.26 m every time (downwind gusts near the ground).
+
+**Recommendations / open questions**
+- A: tighter centering near the ground (e.g. 0.08 m below 2.5 m) and
+  `--land-alt` 0.5 m (the existing "pad fills the image → LAND" branch
+  covers losing the pad). Small change, keeps PX4 LAND.
+- B: keep the visual servo in offboard down to touchdown instead of PX4
+  LAND; removes the 1.4 s blind drift but needs the land detector /
+  disarm checked in offboard.
+- Suggested: A first, measure 3 landings, then B if the drift is still
+  above ~0.1 m. Low wind not re-run after the change yet.
+
+## 2026-10-19 — Lander option A (tight centering near the ground) — failed
+
+Change tried (still in the working tree): `centered` threshold 0.08 m below
+2.5 m (was `max(0.25, 0.08 * alt)`), `--land-alt` default 1.0 → 0.5 m.
+Planned 3 medium + 1 low landing; stopped after run 1 because it was very
+slow (user: "her saniye bakmaktansa ... çok yavaş").
+
+### Error log
+
+1. **Option A: landing very slow and not more accurate**
+   - Error: medium wind run 1 took 141 s (before: ~47 s); 124 s in ALIGN
+     at 1-2 m (`landing.csv`: ALIGN alt 1 → 83 s, alt 2 → 41 s). Landed
+     0.449 m from the pad (Gazebo pose 5.261, 3.365), worse than the
+     tilt fix alone (0.17-0.46 m).
+   - Cause (measured in ulog `13_51_57.ulg`): at LAND start the drone was
+     0.41 m from the pad, but the lander logged `pad_dist_m` 0.071. Drift
+     during PX4 LAND from 0.5 m was only 0.10 m (was 0.22-0.26 m from 1 m).
+     So near the ground the pad position estimate is biased by ~0.35 m.
+     Likely (not proven): below ~1.5 m the 1.2 m pad does not fit in the
+     image (ground footprint ≈ 2.39 x alt), the YOLO box is clipped at the
+     image edge and its center moves toward the image center, so the pad
+     looks centered when it is not. The 0.08 m threshold then chased this
+     noise and the wind, which made it slow.
+   - Fix: not yet; threshold to be reverted or replaced (see below).
+   - Result: -
+
+2. **Background run exit code 144**
+   - Error: `land_runs.sh` task ended with code 144.
+   - Cause: I killed it on purpose with `pkill` to stop the slow run.
+   - Fix/Result: not a defect.
+
+**Next (user's idea, 2026-10-19):** descend in steps (e.g. 10, 5, 2, 1,
+0.5 m) and check the centering only at those altitudes instead of all the
+time. Combined with the finding above: measure the pad at the high steps
+where it is fully in view, and below ~1.5 m fly to the stored pad position
+instead of updating it from clipped boxes.
+
+## 2026-10-19 — Lander: step descent (user's idea: 10, 5, 2, 1, 0.5 m)
+
+User chose "Kademeli iniş" (step descent): stop and center at fixed
+heights instead of checking all the time.
+
+**Change (`landing/red_square_lander.py`, replaces option A):**
+- `STEPS = (10, 5, 2, 1)` m, then `--land-alt` (0.5 m). Straight down
+  between steps (horizontal correction continues), at each step hold the
+  height until centered, at most `STEP_TIMEOUT` = 8 s, then go on. LAND at
+  the last step. Search height stays 8 m, so the first step is 5 m.
+- `FREEZE_ALT` = 1.5 m: below it the pad position is no longer updated
+  from the image (clipped boxes, see the option A entry); the stored
+  position is used, the pad need not be visible.
+- Centered: `pad_dist < max(0.1, 0.08 * alt)` (0.4 m at 5 m, 0.16 at
+  2 m, 0.1 at 1 and 0.5 m).
+- `lander.log` prints one line per step, e.g. `Step 2 m: centered (0.12 m).`
+
+**Result (error = Gazebo pose vs pad center; PX4 columns from ulogs
+`14_27_14`, `14_28_19`, `14_29_26`, `14_30_41.ulg`):**
+
+| run | error | time | at LAND start | drift in the air during LAND | speed at LAND start |
+|---|---|---|---|---|---|
+| medium 1 | 0.420 m | 12.7 s | 0.11 m | 0.28 m in 0.8 s | 0.27 m/s |
+| medium 2 | 0.318 m | 15.9 s | 0.06 m | 0.27 m in 0.9 s | 0.22 m/s |
+| medium 3 | 0.210 m | 21.8 s | 0.17 m | 0.25 m in 0.9 s | 0.33 m/s |
+| low 1 | 0.027 m | 12.5 s | 0.07 m | 0.02 m | - |
+
+- Speed fixed: 12-22 s (tilt fix alone ~47 s, option A 141 s).
+- Pad estimate fixed: 0.06-0.17 m from the pad at LAND start (option A:
+  0.41 m while the lander thought 0.07 m).
+- Medium error not better than the tilt fix alone (mean 0.32 vs 0.30 m).
+  After touchdown only 0.01-0.06 m more.
+
+### Error log
+
+1. **Drone slides ~0.27 m during PX4 LAND from 0.5-0.65 m**
+   - Error: see the table; the drift direction equals the velocity
+     direction at LAND start every time (e.g. drift n -0.20 / e +0.20,
+     velocity n -0.19 / e +0.19), not the wind direction.
+   - Cause: "centered" tests only the position. The drone swings through
+     the center at 0.2-0.33 m/s, LAND is commanded then, and PX4 LAND
+     (setpoint at the current position) carries the momentum ~0.25 m.
+   - Fix: next step: at the last step also require a low horizontal speed
+     before LAND.
+   - Result: see the next entry.
+
+## 2026-10-19 — Lander: low speed before LAND (tried, reverted) + PX4 hover limit
+
+**Change tried:** at the last step LAND only when the horizontal speed
+(LOCAL_POSITION_NED vx, vy) is below 0.1 m/s. **Reverted** (the code is
+back to the step descent of the previous entry; `py_compile` OK).
+
+### Error log
+
+1. **Speed condition made the landing worse**
+   - Error (`lander.log`, error = Gazebo pose vs pad):
+     - medium 1: `Step 2 m: not centered after 8 s (0.86 m, 0.39 m/s)` …
+       `Step 0.5 m: not centered after 8 s (1.07 m, 0.48 m/s)` → landed
+       **1.883 m** off (outside the pad), 36 s.
+     - medium 2: 0.392 m, 31 s; medium 3: 0.148 m, 28 s.
+     - low 1: 0.054 m, 12.7 s (speed 0.02-0.06 m/s, condition met).
+   - Cause: at 8 m/s the speed never fell below 0.1 m/s (0.12-1.12 m/s at
+     the steps), every last step ran into the 8 s timeout, and the longer
+     hover near the ground let the gusts push the drone further away.
+   - Fix: reverted.
+   - Result: -
+
+2. **Timeout at the last step lands even when far off (safety, open)**
+   - Error: medium 1 above: LAND at 1.07 m from the pad after the timeout.
+   - Cause: `STEP_TIMEOUT` advances the step also at the last step, which
+     means LAND.
+   - Fix: not applied. Proposal: at the last step a timeout climbs back to
+     2 m (pad visible again) and retries instead of LAND.
+
+**Measurement: PX4 position hold at medium wind (no lander)**
+`test_env.sh medium --takeoff`, 5 m, ~40 s Gazebo pose (1979 samples):
+distance from the mean position mean **0.22 m**, 95% 0.46 m, max 0.59 m.
+So the drone itself wanders about as much as the remaining landing error
+(step descent: 0.21-0.42 m, mean 0.32 m). The lander cannot land much
+more exactly than PX4 can hold the position in this wind.
+
+**Recommendations / open questions**
+- Keep tilt fix + step descent (fast, on the pad, 0.21-0.42 m at medium,
+  2.7 cm at low). Fix item 2 (retry instead of LAND at timeout).
+- More precision at medium wind needs the flight side: PX4 position /
+  velocity controller tuning (`MPC_XY_P`, `MPC_XY_VEL_*`) in SITL, or
+  check the injected wind level against reality (open since 2026-10-11).
+  Real-drone tuning will differ, so SITL tuning is only indicative.
+- `docs/optimization_plan.md:230` still says "PX4 LAND below 1 m" (now
+  step descent, LAND at 0.5 m): add a note there? (needs OK, no silent
+  edits.)
+
+## 2026-10-19 — Lander: retry instead of LAND after a timeout at the last step
+
+User chose recommendation 1 of the previous entry.
+
+**Change (`landing/red_square_lander.py`):** a timeout at the last step
+(0.5 m, not centered within 8 s) no longer commands LAND. The drone climbs
+back to `RETRY_STEP` = 2 m (new phase `RETRY`, 0.5 m/s up; the pad is in
+view and measured again there) and descends the steps again. At most
+`MAX_RETRIES` = 3, then LAND with `WARNING: landing X m off after 3
+retries.` The 3-retry limit is my choice (not hovering until the battery
+is empty). `py_compile` OK.
+
+**Result, medium wind (error = Gazebo pose vs pad center):**
+
+| run | error | time | retries (from the step lines) |
+|---|---|---|---|
+| 1 | 0.290 m | 29 s | 0 (1 m step timed out, 0.5 m centered) |
+| 2 | 0.153 m | 63 s | 2 |
+| 3 | 0.072 m | 38 s | 1 |
+| forced (copy with 0.03 m threshold below 1 m) | 0.511 m | 47 s | 1 (`Retry 1/3: back to 2 m.` printed) |
+
+- Normal runs mean 0.17 m (step descent without retry: 0.32 m; tilt fix
+  only: 0.30 m; start of the day: 0.82 m). Only 3 runs, so the
+  improvement is indicative.
+- Forced run: the retry path works (climb, re-center, land). It still
+  landed 0.51 m off although the lander logged 0.03 m at 0.5 m: the
+  drift during PX4 LAND (see the step-descent entry) remains.
+- Not tested: the `WARNING` path after 3 retries (not reached).
+- Low wind not re-run after this change (last low run before the speed
+  test: 2.7 cm; the retry path is only taken after a timeout).
+- The forced copy lives only in the scratchpad; the project file has the
+  normal threshold `max(0.1, 0.08 * alt)`.
+
+### Error log
+No errors in this step.
+
+## 2026-10-19 — Search for more improvements (user: "geliştirilebilecek şeyleri aramaya devam et")
+
+### 1) Lander: offboard final descent instead of PX4 LAND at 0.5 m (tried, reverted)
+
+**Change tried:** centered at the last step → keep the velocity control
+(0.4 m/s down, horizontal correction) down to 0.15 m or ON_GROUND (max
+5 s), then PX4 LAND. Goal: remove the 0.25-0.28 m PX4 LAND slide.
+
+**Result:** medium 0.727 / 0.146 / 0.250 m (mean 0.37 m), low 0.067 m.
+`landing.csv`: during the final descent the lander's own `pad_dist_m`
+grew from 0.06-0.11 m to 0.17-0.54 m. **Reverted** (code = step descent
++ retry; `py_compile` OK).
+
+- Error: final descent made the medium error larger, not smaller.
+- Cause: the lander's velocity loop (gain 0.6 m/s per m, ~20 Hz, image +
+  YOLO delay) holds the position worse in gusts near the ground than
+  PX4's own position controller in LAND.
+- Fix: reverted.
+- Conclusion: with the retry version (mean 0.17 m) the landing is at the
+  PX4 hover limit measured today (0.22 m mean wander). Further landing
+  precision needs flight-side work (PX4 tuning), not the lander.
+
+### 2) Stabilization at high wind: crop window stuck at the edge
+
+**Measurement** (high wind, `crop_overshoot_px` and
+`rotation_correction_rad` topics, 40 s, 1213 frames): overshoot never > 0
+(max -7 px, i.e. always within 7 px of the frame edge); correction mean
+4.49 deg, 95% 5.83 deg, max 7.34 deg. The 20% margin is about 6.8 deg at
+the center (1280 px, HFOV 1.74 rad).
+
+- Error: crop_aware only -7..-19% roll at high wind (first entry today).
+- Cause (code, `rotation_stabilizer.cpp` `update_crop_aware`): inside the
+  inner region only the velocity decays; the virtual camera is never
+  pulled back to the real one. A gust that changes the lean pushes the
+  window to the outer band and it stays there, so the filter keeps
+  following the real motion (outer band) instead of holding still.
+- Fix: new `crop_recenter` (config `recenter`, per frame, default 0 =
+  old behavior). An anchor = low-pass of the real orientation (same
+  factor); inside the inner region the virtual camera is pulled toward the
+  anchor by this factor. Two stages so the sway hardly leaks in.
+  Files: `rotation_stabilizer.hpp/.cpp`, node parameter `crop_recenter`,
+  validation [0, 1].
+- Test first: new gtest `LeanChangeIsRecentered` (pitch 0 → 5 deg in 1 s
+  plus 0.5 deg sway, 20 s): failed before the fix (correction stayed
+  2.84 deg, limit 1.5 deg), passes after. `RejectsInvalidConfig` extended.
+  All 7 gtests pass; the 6 old ones unchanged.
+- Result live: see the A/B below.
+
+### 2b) `crop_recenter` live A/B — no gain, then worse; fully reverted
+
+High wind, node restarted per run (one node at a time), 40 s each,
+`measure_jitter.py` + the diagnostic topics recorded at the same time.
+
+**Version 1 (re-centering only inside the inner region):** no effect.
+Correction mean 4.86 / 4.99 deg (0) vs 4.89 / 4.95 deg (0.01); the
+window stayed 6-8 px from the edge in all runs.
+- Error: the fix did nothing live.
+- Cause: the window is in the outer band almost all the time, and the
+  re-centering was gated to `w <= 0`, so it never ran. The gtest
+  (pitch 5 deg) did not reach the band, so it passed anyway.
+- Fix: test changed to roll 0 → 6 deg (reaches the band; failed with the
+  gated code: 5.57 deg), re-centering applied in the band too; 7/7 pass.
+
+**Version 2 (re-centering everywhere):** worse.
+
+| crop_recenter | overshoot > 0 (border visible) | correction mean / 95% / max |
+|---|---|---|
+| 0 | 0.0% / 0.0% | 4.94 / 7.47 / 8.34 deg; 4.85 / 6.60 / 7.30 deg |
+| 0.01 | **29.0% / 26.7%** (max 140 / 90 px) | 5.49 / 10.11 / 11.34 deg; 5.24 / 9.12 / 10.25 deg |
+
+Jitter numbers of these runs are not reliable: with the two recorders the
+meter compared only 207-283 stabilized pairs in 40 s and failed on
+157-339 frames, and raw roll RMS varied 0.38-0.42 deg between runs.
+
+- Error: border visible in ~28% of the frames, larger corrections.
+- Cause: my premise was wrong. The ~4.9 deg is not a stale offset after a
+  lean change; the high-wind sway itself is about as large as the 20%
+  margin. Pulling toward a lagging low-pass fights the band's follow
+  and pushes the window out of the frame.
+- Fix: everything reverted (config field, anchor, node parameter, gtest).
+  `git diff --stat` of the package is again the same as at the start of
+  the day (hpp 77, cpp 193, node 37 lines); rebuilt, 6/6 gtests pass.
+- Result: crop_aware unchanged. Remaining lever without code: a larger
+  margin (`output_crop` 0.7), measured next. The 80% crop was the user's
+  decision, so 0.7 is only measured, not set.
+
+### 2c) Larger crop margin, live A/B (parameter only, nothing changed)
+
+High wind, same procedure, `output_crop` / `crop_inner_region` set on the
+command line (params.yaml not changed).
+
+| output_crop (inner) | stabilized roll RMS | correction mean / 95% / max | closest to edge |
+|---|---|---|---|
+| 0.8 (0.9) | 0.329 / 0.433 deg | 5.39 / 8.00 / 9.48; 5.03 / 6.37 / 9.92 deg | 9 / 7 px |
+| 0.7 (0.85) | 0.339 / 0.559 deg | 7.52 / 11.15 / 12.41; 8.24 / 12.12 / 13.85 deg | 12 / 10 px |
+
+(raw roll RMS in the same runs 0.35-0.40 deg; border never visible.)
+
+- Result: no gain. The correction grows with the margin and the window
+  again sits at the edge: the filter uses all the margin it gets (slow
+  real motion moves the still virtual camera into the band, and the band
+  then follows). So the margin size is not the limit.
+- 0.8 stays (user's decision); nothing changed.
+
+### Error log (this search)
+1. Live jitter numbers are too noisy to compare small changes.
+   - Error: in 40 s the meter compared only 179-283 stabilized pairs and
+     failed on 157-339 frames; raw roll RMS of the same scene varied
+     0.35-0.42 deg between runs.
+   - Cause: meter, two recorders, node, YOLO-free SITL and Gazebo on one
+     machine; the meter drops frames under load (see its docstring).
+   - Fix: not applied. Proposal: record a rosbag of `/camera/image_raw` +
+     `/imu` once at high wind, then replay it into each node setting and
+     measure offline (same input for A and B, no load from the meter).
+
+**Summary of the search, open points**
+- Landing: tilt fix + step descent + retry kept (medium mean 0.17 m,
+  near the PX4 hover limit 0.22 m). Final descent in offboard and the
+  speed condition were tried and reverted.
+- Stabilization at high wind: re-centering and a larger crop tried, no
+  gain; code unchanged. Next useful step: the bag-based offline A/B
+  above, before further filter changes.
+- Still open from the first entry today: `test_env.sh` pipe hang,
+  `stop_env.sh` pkill pattern, lint failures, `measure_jitter.py` zoom
+  factor, `docs/optimization_plan.md:230` note.
+
+## 2026-10-19 — Lander mission mode (`--mission`): drone flies its route, lander takes over at the pad
+
+User: "kamerayla inceleme yaparken kameranın görebileceği şekilde
+yönlendiriyon ama drone o açıda hareket edemez drone normal hareketine
+devam edecek kamera görünce oraya devam etsin". Asked; user chose
+"Görev uçuşu sırasında": the drone flies its own PX4 mission, the lander
+only watches the camera and takes over when it sees the pad.
+
+**Changes**
+- `landing/red_square_lander.py`:
+  - `--mission`: no takeoff, no offboard at start; waits until in the air
+    and watches (phase `WATCH`) while PX4 flies AUTO.MISSION.
+  - `--confirm-frames` (default 5): pad seen in 5 frames in a row before
+    taking over (a red triangle gave a false box once).
+  - Take over: setpoint stream + offboard (`Mav.take_control`, also used
+    by the normal start; stream lead 1 s → 0.3 s), then the normal step
+    descent + retry.
+  - Pad lost in mission mode: `Pad lost: back to the mission.`
+    (`Mav.set_mission`, AUTO.MISSION), watch again; no own search pattern.
+  - Lost timeout 6 s in mission mode (2 s otherwise, unchanged): taking
+    over at 5 m/s the drone brakes ~5 m past the pad (see m2 below).
+- New `scripts/fly_mission.py` (test helper): uploads takeoff + 4
+  waypoints at 3 m in the landing_test world (south-west, north along
+  east = -12 m, east along north = 3 m over the pads, back), arms, starts
+  the mission, keeps GCS heartbeats. Uses the GCS port 14550 (QGC must
+  be closed); the lander keeps 14540.
+- Test runner in the scratchpad only (`test_env.sh --landing`, kill its
+  lander, start `--mission` lander + `fly_mission.py`).
+
+**Results (error = Gazebo pose vs nearest pad)**
+
+| run | wind | lander log | error | time |
+|---|---|---|---|---|
+| m1 (route at 8 m) | low | took over at 7.5 m | 0.079 m | 14 s |
+| m2 (3 m, 2 s lost timeout) | low | took over, `Pad lost: back to the mission.`, took over again at the next pad | 0.089 m | 26 s |
+| m3 (3 m, 6 s) | low | took over once | 0.149 m | 28 s |
+| m4 | low | took over once | 0.035 m | 14 s |
+| m5 | medium | took over once | 0.135 m | 14 s |
+| m6 | medium | took over once, 1 retry | 0.396 m | 44 s |
+| normal mode (regression) | low | unchanged behavior | 0.034 m | 13 s |
+
+### Error log
+
+1. **Route at 8 m did not test "normal movement first"**
+   - Error: m1 took over at home (ulog: offboard at n -0.05, e -0.05,
+     7.74 m), before the route started.
+   - Cause: at 8 m the camera sees about +-9.5 x +-7 m; pad 3/5 is 5.8 m
+     from home.
+   - Fix: route height 3 m (+-3.6 x +-2.7 m), new route.
+   - Result: m2 took over on the route (n 1.29, e -4.36, 4.8 m/s).
+
+2. **Pad lost right after taking over at mission speed**
+   - Error: m2: offboard at 4.8 m/s, 2.5 s later at n 2.95, e 1.09
+     (about 5 m past the pad at 5/-6), `Pad lost: back to the mission.`
+   - Cause: braking distance from 5 m/s; the pad left the 3 m view and the
+     2 s lost timeout ran out.
+   - Fix: 6 s lost timeout in mission mode (the pad is fixed, its
+     position is stored).
+   - Result: m3 took over at 4.9 m/s (n 1.33, e -4.25), went 2.6 m on
+     and still landed (0.149 m). One run only.
+
+3. **Test still not clean: 3 of 4 takeovers near home (open)**
+   - Error: m4-m6 took over at n/e (-1.95, -1.54), (0.02, 0.33),
+     (0.14, 1.17) at 0.6-4.0 m/s, not on the leg over the pads.
+   - Cause (likely): accelerating toward the first waypoint (south-west)
+     the drone pitches, the body-fixed downward camera looks back
+     north-east, and pad 3/5 (5.8 m away, about 66 deg from nadir at
+     2.6 m) gets into view. The lander behaves as asked (camera sees →
+     go), but the test does not show the mid-route case each time.
+   - Fix: not applied. Options: spawn the drone away from the pads
+     (`PX4_GZ_MODEL_POSE` in `test_env.sh`), or a route that starts away
+     from the pads.
+
+**Open questions**
+- Should the lander ignore pads near the takeoff point / during the
+  first seconds of the mission, or is "take over whenever the camera
+  sees a pad" right for the Teknofest task?
+- Medium wind in mission mode: 2 runs only (0.135 / 0.396 m).

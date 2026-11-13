@@ -549,6 +549,54 @@ the pipeline math and code paths with the real classes.
 - Learning-based stabilization (deep video stabilization): needs a GPU; out
   of scope for now with a companion computer target.
 
+## Crop-aware smoothing, 80% crop (2026-10-16, new default)
+
+Why: the per-frame EMA passed most of the slow sway (0.45-1 Hz) and, with
+no crop, showed the smeared `BORDER_REPLICATE` edge. Method: the non-linear
+filter of Bell, Troccoli and Pulli ("A Non-Linear Filter for
+Gyroscope-Based Video Stabilization", ECCV 2014), causal (no lookahead):
+
+- Output = the centered 80% of the frame, zoomed to full size
+  (`output_crop`, 1.25x). The 20% margin is split into an inner region
+  (`crop_inner_region` 0.9) and an outer band.
+- While the crop window of the virtual camera stays in the inner region,
+  its angular change decays (`crop_decay` 0.95 per frame): the view is held
+  still like a tripod. In the outer band its change is pulled to the real
+  motion with `alpha = 1 - w^crop_beta` (w = 0 at the inner boundary, 1 at
+  the frame edge), so the window does not leave the frame.
+- `rotation_smoothing: ema` keeps the older method (with the same crop).
+- No horizon levelling in this mode: in a crosswind the drone leans (~7 deg
+  at 8 m/s) and levelling that uses up the crop margin; three attempts to
+  level within the margin either rolled the image or stopped holding it
+  still (LOG.md). The horizon follows the slow lean without shaking.
+- Topic `~/crop_overshoot_px` (> 0: border pixels visible). Unit tests in
+  `test/test_rotation_stabilizer.cpp` (gtest, 6 tests).
+
+Live SITL (camera 30 Hz, flow-measured frame-to-frame jitter of the output,
+consecutive frames; wind torque retuned, see below):
+
+| wind | output | roll / yaw / pitch (deg/frame) | border visible |
+|---|---|---|---|
+| low 3 m/s | raw | 0.073 / 0.208 / 0.059 | - |
+| low | EMA 0.15 | 0.026 / 0.148 / 0.036 | 0% |
+| low | crop_aware | 0.006 / 0.007 / 0.006 | 0% |
+| medium 8 m/s | raw | 0.139 / 0.289 / 0.142 | - |
+| medium | crop_aware | 0.092 / 0.183 / 0.111 | 0% |
+
+At medium wind on the same IMU, the offline replay gives roll / yaw /
+pitch -49 / -40 / -34% for crop_aware and -81 / -24 / -15% for the EMA
+(roll locked by levelling), border visible 0% vs 2.9%. With three
+stabilizer nodes plus a recorder running at once the nodes dropped frames
+and the crop_aware output looked no better than raw; measure one node at a
+time.
+
+**Wind torque retuned (`scripts/inject_wind.py`):** since the script
+applies the full force (one message per physics step), the rotational
+turbulence torque made a ±11 deg yaw sway at medium wind. `TORQUE_ARM`
+0.25 -> 0.05 m (about the effective torque at which the levels were
+chosen). Attitude std yaw / pitch / roll: medium 11.0 / 4.2 / 4.5 ->
+1.7 / 3.4 / 1.7 deg; high: 9.5 / 8.9 / 7.5 deg, flies without failsafe.
+
 ## Next steps (not done yet, need approval)
 
 - [ ] Fine-tune the Kalman filter covariance/process noise

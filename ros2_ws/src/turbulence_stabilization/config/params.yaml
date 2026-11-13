@@ -17,8 +17,25 @@ turbulence_stabilization_node:
     # gyro_homography: camera link pose on the body, roll/pitch/yaw (rad, SDF
     # convention). x500_mono_cam: [0, 0, 0]. x500_mono_cam_down: [0, 1.5707, 0].
     camera_mount_rpy: [0.0, 0.0, 0.0]
-    # gyro_homography: SLERP smoothing factor of the camera orientation, per
-    # frame. Lower value = more aggressive jitter suppression, more lag.
+    # gyro_homography: how the camera orientation is smoothed.
+    # crop_aware: non-linear filter of Bell, Troccoli, Pulli (ECCV 2014): holds
+    # the view still while the crop window stays in the inner region, follows
+    # the real motion near the frame edge. ema: older per-frame SLERP low-pass.
+    rotation_smoothing: "crop_aware"
+    # gyro_homography: output = this centered fraction of the input, scaled to
+    # the full size (0.8 = 1.25x zoom). The rest is the correction margin.
+    # 1.0 = no crop.
+    output_crop: 0.8
+    # crop_aware: inner (static) region as a fraction of the frame, between
+    # output_crop and 1 (0.9: the 20% margin split in half).
+    crop_inner_region: 0.9
+    # crop_aware: per-frame decay of the virtual camera motion in the inner region.
+    crop_decay: 0.95
+    # crop_aware: how sharply the view is pulled to the real motion in the
+    # outer band (alpha = 1 - w^beta).
+    crop_beta: 2.0
+    # ema: SLERP smoothing factor of the camera orientation, per frame.
+    # Lower value = more aggressive jitter suppression, more lag.
     rotation_smoothing_alpha: 0.15
     # roll_fusion: gyro axis that matches the camera roll (rotation about the optical axis).
     # x500_mono_cam has a forward-looking camera, so this is the body x axis.
@@ -44,10 +61,12 @@ turbulence_stabilization_node:
     # Lower value = more aggressive jitter suppression, more lag.
     roll_smoothing_alpha: 0.15
     # true = keep the horizon level: the accelerometer gravity vector gives
-    # a drift-free absolute roll. gyro_homography: the target orientation is
-    # turned about the optical axis to level (not possible looking straight
-    # down). roll_fusion: complementary filter with the fused roll; false =
-    # correct only roll jitter (roll_smoothing_alpha).
+    # a drift-free absolute roll. gyro_homography with ema: the target
+    # orientation is turned about the optical axis to level (not possible
+    # looking straight down). Not used by crop_aware: levelling a crosswind
+    # lean uses up the crop margin; the horizon follows the slow lean
+    # without shaking. roll_fusion: complementary filter with the fused
+    # roll; false = correct only roll jitter (roll_smoothing_alpha).
     level_horizon: true
     # Time constant of the accelerometer correction (s), both modes. Larger = less
     # effect of wind accelerations, slower drift correction.
