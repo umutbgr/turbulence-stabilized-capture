@@ -28,6 +28,7 @@ add_library(${PROJECT_NAME}_core
   src/translation_trajectory_smoother.cpp
   src/attitude_estimator.cpp
   src/rotation_stabilizer.cpp
+  src/lookahead_stabilizer.cpp
 )
 target_include_directories(${PROJECT_NAME}_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
@@ -59,9 +60,20 @@ target_link_libraries(stabilization_demo
   ${PROJECT_NAME}_core
 )
 
+# Offline replay of recorded flights for the ablation study
+# (docs/ablation_plan.md). No ROS dependency: reads the CSV files of
+# scripts/ablation/export_bag.py.
+add_executable(ablation_replay
+  tools/ablation_replay.cpp
+)
+target_link_libraries(ablation_replay
+  ${PROJECT_NAME}_core
+)
+
 install(TARGETS
   turbulence_stabilization_node
   stabilization_demo
+  ablation_replay
   DESTINATION lib/${PROJECT_NAME}
 )
 install(TARGETS
@@ -82,6 +94,10 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_rotation_stabilizer test/test_rotation_stabilizer.cpp)
   target_link_libraries(test_rotation_stabilizer ${PROJECT_NAME}_core)
+  ament_add_gtest(test_lookahead_stabilizer test/test_lookahead_stabilizer.cpp)
+  target_link_libraries(test_lookahead_stabilizer ${PROJECT_NAME}_core)
+  ament_add_gtest(test_attitude_estimator test/test_attitude_estimator.cpp)
+  target_link_libraries(test_attitude_estimator ${PROJECT_NAME}_core)
 endif()
 
 ament_package()

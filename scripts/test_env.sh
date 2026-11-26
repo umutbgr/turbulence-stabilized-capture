@@ -23,6 +23,8 @@
 #   ./scripts/test_env.sh high --takeoff        # automatic arm + 5 m takeoff
 #   ./scripts/test_env.sh medium --no-qgc       # do not open QGroundControl
 #   ./scripts/test_env.sh medium --no-display   # run the node without a window
+#   ./scripts/test_env.sh medium --seed 3       # fixed turbulence seed (repeatable runs)
+#   ./scripts/test_env.sh medium --no-node      # do not start the stabilization node
 #   ./scripts/test_env.sh low --landing         # red square landing test
 #   ./scripts/test_env.sh --wind 6              # only change the wind
 #   ./scripts/test_env.sh --stop                # stop everything
@@ -53,7 +55,7 @@ ln -sf "$GZ_BIN" "$GZ_SHIM_DIR/gz"
 export PATH="$GZ_SHIM_DIR:$PATH"
 
 usage() {
-  sed -n '2,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
   exit 1
 }
 
@@ -65,6 +67,8 @@ QGC=1
 DISPLAY_WINDOW=true
 WIND_ONLY=0
 LANDING=0
+SEED=""
+NODE=1
 while [ $# -gt 0 ]; do
   case "$1" in
     --stop) exec "$PROJECT_DIR/scripts/stop_env.sh" ;;
@@ -73,6 +77,8 @@ while [ $# -gt 0 ]; do
     --no-qgc) QGC=0 ;;
     --no-display) DISPLAY_WINDOW=false ;;
     --landing) LANDING=1 ;;
+    --seed) SEED="${2:?--seed needs a number}"; shift ;;
+    --no-node) NODE=0 ;;
     --wind) WIND_ONLY=1; LEVEL="${2:?--wind needs a level}"; shift ;;
     -h|--help) usage ;;
     -*) echo "Unknown option: $1"; usage ;;
@@ -112,7 +118,8 @@ is_running() { pgrep -f "$1" >/dev/null 2>&1; }
 start_wind() {
   pkill -f "inject_wind.py" 2>/dev/null && sleep 0.5
   nohup python3 -u "$PROJECT_DIR/scripts/inject_wind.py" "$LEVEL" --dir "$DIR" \
-    --world "$WORLD_NAME" --model "$GZ_MODEL_NAME" > "$LOG_DIR/inject_wind.log" 2>&1 &
+    --world "$WORLD_NAME" --model "$GZ_MODEL_NAME" ${SEED:+--seed "$SEED"} \
+    > "$LOG_DIR/inject_wind.log" 2>&1 &
   echo $! > "$RUN_DIR/wind.pid"; disown
   sleep 1
   if is_running "inject_wind.py"; then
@@ -254,7 +261,9 @@ NODE_INSTALL="$PROJECT_DIR/ros2_ws/install/setup.bash"
 YOLO_PY="$PROJECT_DIR/.venv-yolo/bin/python"
 WEIGHTS="$PROJECT_DIR/landing/weights/red_square.pt"
 echo "=== 7) Stabilization node ==="
-if [ "$BRIDGE" = "0" ]; then
+if [ "$NODE" = "0" ]; then
+  echo "Skipped (--no-node)."
+elif [ "$BRIDGE" = "0" ]; then
   echo "Skipped: no ros_gz_bridge, so the node gets no camera/IMU data."
   echo "  To install: sudo apt install ros-jazzy-ros-gz-bridge"
 else

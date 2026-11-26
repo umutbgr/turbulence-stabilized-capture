@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <numbers>  // C++20; cpplint does not know it and wants it before the C++ headers.
+#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 #include <tuple>
@@ -103,6 +104,34 @@ TEST(RotationStabilizerCropAware, LeanWithSwayIsHeldStill)
   EXPECT_LT(rms_step_deg(output, 60), 0.1 * rms_step_deg(real, 60));
 }
 
+// band_weight() tells whether the view is held still (0) or follows (> 0):
+// a small sway stays in the inner region, a large pan reaches the band.
+TEST(RotationStabilizerCropAware, BandWeightShowsHoldOrFollow)
+{
+  RotationStabilizer small({});
+  double max_small = 0.0;
+  for (int i = 0; i < 300; ++i) {
+    const double t = i / kFps;
+    std::ignore = small.update(
+      camera_at(2.0 * kDeg * std::sin(2 * std::numbers::pi * 0.5 * t), 0.0),
+      camera_matrix(), kSize);
+    max_small = std::max(max_small, small.band_weight());
+  }
+  EXPECT_EQ(max_small, 0.0);
+
+  RotationStabilizer pan({});
+  double yaw = 0.0;
+  double max_pan = 0.0;
+  for (int i = 0; i < 180; ++i) {
+    yaw += 30.0 * kDeg / kFps;
+    std::ignore = pan.update(camera_at(yaw, 0.0), camera_matrix(), kSize);
+    max_pan = std::max(max_pan, pan.band_weight());
+    EXPECT_GE(pan.band_weight(), 0.0);
+    EXPECT_LE(pan.band_weight(), 1.0);
+  }
+  EXPECT_GT(max_pan, 0.5);
+}
+
 // The output is the crop window scaled to the full frame: with no rotation,
 // the window's corner maps to the output corner and the center stays.
 TEST(RotationStabilizer, CropIsZoomedToTheFullFrame)
@@ -135,4 +164,37 @@ TEST(RotationStabilizer, EmaWithoutCropIsValid)
 {
   EXPECT_NO_THROW(
     RotationStabilizer({.smoothing = RotationStabilizerConfig::Smoothing::kEma, .crop = 1.0}));
+}
+
+// Camera mount axes: optical x right, y down, z forward (SDF link x forward).
+TEST(BodyFromOptical, ForwardAndDownwardMounts)
+{
+  using turbulence_stabilization::body_from_optical;
+  const Eigen::Matrix3d fwd = body_from_optical(0.0, 0.0, 0.0).toRotationMatrix();
+  EXPECT_TRUE(fwd.col(0).isApprox(-Eigen::Vector3d::UnitY(), 1e-12));  // right = body -y (FLU)
+  EXPECT_TRUE(fwd.col(1).isApprox(-Eigen::Vector3d::UnitZ(), 1e-12));  // down = body -z
+  EXPECT_TRUE(fwd.col(2).isApprox(Eigen::Vector3d::UnitX(), 1e-12));   // forward = body +x
+  // x500_mono_cam_down: pitch +90 deg about link y looks straight down.
+  const Eigen::Matrix3d down =
+    body_from_optical(0.0, std::numbers::pi / 2.0, 0.0).toRotationMatrix();
+  EXPECT_TRUE(down.col(2).isApprox(-Eigen::Vector3d::UnitZ(), 1e-12));
+  EXPECT_TRUE(down.col(0).isApprox(-Eigen::Vector3d::UnitY(), 1e-12));  // image right = body right
+}
+
+TEST(FitInCrop, KeepsAFittingTargetAndClampsALargeOne)
+{
+  using turbulence_stabilization::crop_overshoot_px;
+  using turbulence_stabilization::fit_in_crop;
+  const Eigen::Quaterniond real = camera_at(0.0, 0.0);
+  bool clamped = true;
+  const Eigen::Quaterniond small = camera_at(1.0 * kDeg, 0.0);
+  EXPECT_TRUE(fit_in_crop(real, small, camera_matrix(), kSize, 0.8, &clamped).isApprox(small));
+  EXPECT_FALSE(clamped);
+  // 15 deg is far beyond the ~6.8 deg margin of the 80% crop.
+  const Eigen::Quaterniond large = camera_at(15.0 * kDeg, 0.0, 10.0 * kDeg);
+  const Eigen::Quaterniond fitted = fit_in_crop(real, large, camera_matrix(), kSize, 0.8, &clamped);
+  EXPECT_TRUE(clamped);
+  const double overshoot = crop_overshoot_px(real, fitted, camera_matrix(), kSize, 0.8);
+  EXPECT_LE(overshoot, 0.0);
+  EXPECT_GT(overshoot, -1.0);  // at the edge, not pulled further than needed
 }

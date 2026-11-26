@@ -40,9 +40,9 @@ cv::Matx33d target_to_real(
   return k * to_cv((real.conjugate() * target).toRotationMatrix()) * k.inv();
 }
 
-/// How far the crop window of `target` reaches beyond the edges of the real
-/// image (> 0: beyond, px).
-double overshoot_px(
+}  // namespace
+
+double crop_overshoot_px(
   const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
   const cv::Size & size, double crop)
 {
@@ -55,7 +55,48 @@ double overshoot_px(
   return overshoot;
 }
 
-}  // namespace
+Eigen::Quaterniond fit_in_crop(
+  const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
+  const cv::Size & size, double crop, bool * clamped)
+{
+  if (clamped != nullptr) {
+    *clamped = false;
+  }
+  if (crop_overshoot_px(real, target, k, size, crop) <= 0.0) {
+    return target;
+  }
+  // target.slerp(t, real): t = 0 the target, t = 1 the real view (fits).
+  double lo = 0.0;
+  double hi = 1.0;
+  for (int it = 0; it < 30; ++it) {
+    const double mid = 0.5 * (lo + hi);
+    if (crop_overshoot_px(real, target.slerp(mid, real), k, size, crop) > 0.0) {
+      lo = mid;
+    } else {
+      hi = mid;
+    }
+  }
+  if (clamped != nullptr) {
+    *clamped = true;
+  }
+  return target.slerp(hi, real).normalized();
+}
+
+cv::Matx33d stabilizing_homography(
+  const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
+  const cv::Size & size, double crop)
+{
+  // A pixel p of the real image sees the world ray R_real * K^-1 * p; the
+  // target camera images that ray at K * R_target^T * R_real * K^-1 * p.
+  // The crop window is then scaled to the full frame about the image center.
+  const Eigen::Quaterniond correction = target.conjugate() * real;
+  const double s = 1.0 / crop;
+  const cv::Matx33d zoom(
+    s, 0, size.width / 2.0 * (1.0 - s),
+    0, s, size.height / 2.0 * (1.0 - s),
+    0, 0, 1);
+  return zoom * k * to_cv(correction.toRotationMatrix()) * k.inv();
+}
 
 Eigen::Quaterniond body_from_optical(double mount_roll, double mount_pitch, double mount_yaw)
 {
@@ -101,6 +142,7 @@ void RotationStabilizer::reset()
   smoothed_.reset();
   virtual_.reset();
   velocity_ = Eigen::Quaterniond::Identity();
+  band_weight_ = 0.0;
 }
 
 Eigen::Quaterniond RotationStabilizer::leveled(const Eigen::Quaterniond & orientation) const
@@ -131,6 +173,7 @@ Eigen::Quaterniond RotationStabilizer::update_crop_aware(
     virtual_ = camera;
     velocity_ = Eigen::Quaterniond::Identity();
     previous_camera_ = camera;
+    band_weight_ = 0.0;
     return *virtual_;
   }
   // Hypothesis: the virtual camera keeps its angular velocity.
@@ -147,6 +190,7 @@ Eigen::Quaterniond RotationStabilizer::update_crop_aware(
           (band_y - p.y) / band_y, (p.y - (size.height - band_y)) / band_y});
   }
   w = std::clamp(w, 0.0, 1.0);
+  band_weight_ = w;
 
   if (w <= 0.0) {
     // Inside the inner region: let the motion die out (tripod-like).
@@ -179,18 +223,11 @@ cv::Matx33d RotationStabilizer::update(
     target_ = leveled(*smoothed_);
   }
 
-  // A pixel p of the real image sees the world ray R_real * K^-1 * p; the
-  // target camera images that ray at K * R_target^T * R_real * K^-1 * p.
-  // The crop window is then scaled to the full frame about the image center.
-  const Eigen::Quaterniond correction = target_.conjugate() * camera_orientation;
-  correction_angle_rad_ = Eigen::AngleAxisd(correction).angle();
-  edge_overshoot_px_ = overshoot_px(camera_orientation, target_, k, image_size, config_.crop);
-  const double s = 1.0 / config_.crop;
-  const cv::Matx33d zoom(
-    s, 0, image_size.width / 2.0 * (1.0 - s),
-    0, s, image_size.height / 2.0 * (1.0 - s),
-    0, 0, 1);
-  return zoom * k * to_cv(correction.toRotationMatrix()) * k.inv();
+  correction_angle_rad_ =
+    Eigen::AngleAxisd(target_.conjugate() * camera_orientation).angle();
+  edge_overshoot_px_ =
+    crop_overshoot_px(camera_orientation, target_, k, image_size, config_.crop);
+  return stabilizing_homography(camera_orientation, target_, k, image_size, config_.crop);
 }
 
 }  // namespace turbulence_stabilization

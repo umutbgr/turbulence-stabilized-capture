@@ -14,6 +14,27 @@ namespace turbulence_stabilization
 /// x right, y down, z forward (the frame of the camera matrix K).
 Eigen::Quaterniond body_from_optical(double mount_roll, double mount_pitch, double mount_yaw);
 
+/// How far (px) the centered crop window (fraction `crop` of the frame) of a
+/// camera at `target` reaches beyond the real image taken at `real`
+/// (orientations optical -> world). <= 0: inside; > 0: border visible.
+[[nodiscard]] double crop_overshoot_px(
+  const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
+  const cv::Size & size, double crop);
+
+/// `target` pulled toward `real` (SLERP) just enough that the crop window
+/// fits inside the real image (bisection, ~1e-9 of the way); `target`
+/// itself if it already fits. Sets `clamped` (if given) to whether it moved.
+[[nodiscard]] Eigen::Quaterniond fit_in_crop(
+  const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
+  const cv::Size & size, double crop, bool * clamped = nullptr);
+
+/// Homography real image -> stabilized output: re-projects the image taken at
+/// `real` as seen from `target` (H = Z * K * R_target^T * R_real * K^-1) and
+/// scales the centered crop window to the full frame (Z).
+[[nodiscard]] cv::Matx33d stabilizing_homography(
+  const Eigen::Quaterniond & real, const Eigen::Quaterniond & target, const cv::Matx33d & k,
+  const cv::Size & size, double crop);
+
 struct RotationStabilizerConfig
 {
   enum class Smoothing
@@ -77,6 +98,11 @@ public:
   /// How far (px) the crop window of the last frame reaches beyond the input
   /// frame. <= 0: inside; > 0: replicated border pixels are visible.
   [[nodiscard]] double edge_overshoot_px() const { return edge_overshoot_px_; }
+  /// kCropAware: how far the crop window of the last frame's hypothesis
+  /// reached into the outer band: 0 = inside the inner region (view held
+  /// still), 1 = at the frame edge (view follows the real motion fully).
+  /// Always 0 for kEma. Diagnostic for the ablation study.
+  [[nodiscard]] double band_weight() const { return band_weight_; }
 
   void reset();
 
@@ -93,6 +119,7 @@ private:
   Eigen::Quaterniond target_ = Eigen::Quaterniond::Identity();
   double correction_angle_rad_ = 0.0;
   double edge_overshoot_px_ = 0.0;
+  double band_weight_ = 0.0;
 };
 
 }  // namespace turbulence_stabilization
