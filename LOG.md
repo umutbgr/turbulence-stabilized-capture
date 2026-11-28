@@ -2093,3 +2093,68 @@ only watches the camera and takes over when it sees the pad.
      14.6 s), s9 1 try, s6 rejected 3 times (flipped, max 117-180 deg):
      high has n = 9 (without s6). High: C0 0.942, C4 0.945 (-0.3%), C6
      2.8%, C5 9.6%, oracle 1.1%; oracle check 0/9.
+
+## 2026-11-28 — Crop x look-ahead delay at every wind (choice of the default)
+
+- New config group `T_c<crop>_d<frames>f` in `make_configs.py`
+  (`tune_group()`, part of `main`, so it runs at every wind): crop 70 / 75 /
+  80% x look-ahead 0 / 2 / 6 / 9 / 15 frames (0 = crop_aware alone, else
+  `lookahead_crop_aware`; 1 frame = 33 ms). New table "T" in
+  `analyze_ablation.py`. Replay + analyze 99 s, n = 10 / 10 / 10 / 9.
+- Jitter reduction vs raw (%), border 0.0% in every cell:
+
+| crop | delay | 0 m/s | low | medium | high |
+|---|---|---|---|---|---|
+| 80% | 0 (default) | 83.0 | 86.8 | 23.7 | -0.3 |
+| 80% | 2 f (67 ms) | 83.0 | 86.9 | 23.4 | 2.8 |
+| 80% | 6 f (200 ms) | 83.0 | 87.0 | 26.7 | 10.5 |
+| 80% | 15 f (500 ms) | 83.1 | 87.2 | 43.7 | 27.2 |
+| 75% | 0 | 83.0 | 88.1 | 30.9 | 3.0 |
+| 75% | 15 f | 83.1 | 88.3 | 47.9 | 30.7 |
+| 70% | 0 | 83.0 | 88.7 | 37.6 | 7.7 |
+| 70% | 6 f (200 ms) | 83.0 | 88.7 | 42.8 | 15.9 |
+| 70% | 9 f (300 ms) | 83.1 | 88.7 | 45.3 | 22.8 |
+| 70% | 15 f (500 ms) | 83.1 | 88.8 | 56.0 | 33.6 |
+
+- Findings: at 0 m/s / low the delay does nothing (the view is held still
+  already). At medium / high the gain grows with the delay; 2 frames give
+  nothing, the gain starts at 6 frames. A smaller crop helps at every
+  wind but costs field of view (70%: the output keeps 70% of the width
+  and height, 49% of the area; 80% keeps 64%).
+- Not decided by me: the delay is output latency (phase 2 is about
+  latency; the lander reads `/camera/image_raw`, so it is not affected),
+  so the choice of crop / delay goes to the user.
+
+## 2026-11-28 — Look-ahead + crop_aware hybrid in the live node
+
+User choice (from the crop x delay table above): crop 70%, 15 frames.
+
+- `turbulence_stabilization_node.cpp`: new parameter `lookahead_frames`
+  (default 15, 0 = old causal crop_aware). With > 0 the node keeps the
+  last frames (`pending_`: message, cv_bridge view, K) and a
+  `LookaheadStabilizer`; when frame i + N arrives, frame i is rendered:
+  crop_aware on the look-ahead target, `fit_in_crop()` on the real
+  orientation, `stabilizing_homography()`, warp. Same steps as
+  `lookahead_crop_aware` in `tools/ablation_replay.cpp`. Output header =
+  the frame's own header (its real stamp). The publish / preview code
+  moved into `make_output()` / `publish_output()` (shared by both paths).
+  Needs `rotation_smoothing: crop_aware`, else the node throws.
+- `config/params.yaml`: `output_crop` 0.8 -> 0.7, `crop_inner_region`
+  0.9 -> 0.85, new `lookahead_frames: 15`.
+- Build passes, gtest 22/22.
+- Live SITL (`test_env.sh low --takeoff --no-qgc --seed 1`, `--wind`,
+  30 s each, same probe and `measure_jitter.py` as the first timing run):
+
+| wind | latency p50 / p95 / max (ms) | raw roll / trans | stabilized roll / trans | before (crop 0.8, causal) |
+|---|---|---|---|---|
+| low | 504.5 / 514.1 / 529.0 | 0.021 deg / 0.46 px | 0.003 deg / 0.06 px | 0.005 / 0.08 |
+| medium | 505.9 / 520.3 / 563.1 | 0.139 deg / 2.86 px | 0.060 deg / 1.70 px | 0.092 / 2.72 |
+| high | 505.2 / 514.2 / 550.4 | 0.353 deg / 14.59 px | 0.205 deg / 8.93 px | 0.525 / 16.31 |
+
+  Latency = 15 frames (500 ms) + about 5 ms processing (was 8 ms). High
+  wind: stabilized translation now 39% below raw (before: 27% above).
+  Node: 68% CPU, 249 MB RSS (15 buffered 1280x960 frames).
+  `measure_jitter.py` at high: fail = 205 / 197 (flow lost on many
+  pairs), so the high numbers are on fewer pairs.
+- NOTE: the lander reads `/camera/image_raw`, so the 500 ms do not reach
+  it. Phase 2 (latency) must count this delay on `~/stabilized`.

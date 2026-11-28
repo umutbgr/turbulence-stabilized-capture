@@ -150,7 +150,7 @@ def report(t: Table) -> str:
                       "in band %"], body), ""]
 
     for title, prefix in (("L - look-ahead delay (H2)", "L_"), ("S - parameter sweeps", "S_"),
-                          ("R - robustness", "R_")):
+                          ("T - crop x look-ahead delay", "T_"), ("R - robustness", "R_")):
         configs = [c for c in t.configs if c.startswith(prefix)]
         if not configs:
             continue

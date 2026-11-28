@@ -24,11 +24,18 @@ turbulence_stabilization_node:
     rotation_smoothing: "crop_aware"
     # gyro_homography: output = this centered fraction of the input, scaled to
     # the full size (0.8 = 1.25x zoom). The rest is the correction margin.
-    # 1.0 = no crop.
-    output_crop: 0.8
+    # 1.0 = no crop. 0.7 since 2026-11-28 (SITL ablation, LOG.md: with
+    # lookahead_frames 15 the jitter reduction is 89 / 56 / 34% at low /
+    # medium / high wind; 0.8 with 0 frames gave 87 / 24 / 0%).
+    output_crop: 0.7
     # crop_aware: inner (static) region as a fraction of the frame, between
-    # output_crop and 1 (0.9: the 20% margin split in half).
-    crop_inner_region: 0.9
+    # output_crop and 1 (0.85: the 30% margin split in half).
+    crop_inner_region: 0.85
+    # gyro_homography + crop_aware: look-ahead smoothing over this many frames
+    # before and after each frame, then crop_aware on the smooth path. The
+    # output is this many frames late (15 at 30 fps = 500 ms). 0 = off
+    # (causal crop_aware, no added delay).
+    lookahead_frames: 15
     # crop_aware: per-frame decay of the virtual camera motion in the inner region.
     crop_decay: 0.95
     # crop_aware: how sharply the view is pulled to the real motion in the

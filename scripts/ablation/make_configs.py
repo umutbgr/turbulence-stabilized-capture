@@ -57,7 +57,20 @@ def main_group():
         cfg("C5_lookahead6", smoothing="lookahead", lookahead_frames=6),
         # H2 hybrid: crop_aware on the look-ahead-smoothed path, 2 frames = 67 ms
         cfg("C6_la_crop2", smoothing="lookahead_crop_aware", lookahead_frames=2),
-    ]
+    ] + tune_group()
+
+
+def tune_group():
+    """Crop x look-ahead delay at every wind (choice of the default).
+    0 frames = crop_aware alone (no added delay)."""
+    out = []
+    for crop in (0.70, 0.75, 0.80):
+        for frames in (0, 2, 6, 9, 15):
+            changes = dict(crop=crop, inner_region=inner_for(crop))
+            if frames:
+                changes.update(smoothing="lookahead_crop_aware", lookahead_frames=frames)
+            out.append(cfg(f"T_c{int(crop * 100)}_d{frames}f", **changes))
+    return out
 
 
 def sweep_group():

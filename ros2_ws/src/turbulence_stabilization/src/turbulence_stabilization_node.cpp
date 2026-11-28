@@ -19,6 +19,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include "turbulence_stabilization/attitude_estimator.hpp"
+#include "turbulence_stabilization/lookahead_stabilizer.hpp"
 #include "turbulence_stabilization/roll_rate_fusion_filter.hpp"
 #include "turbulence_stabilization/rotation_stabilizer.hpp"
 #include "turbulence_stabilization/frame_motion_estimator.hpp"
@@ -51,6 +52,18 @@ public:
       throw std::invalid_argument("stabilization_mode must be gyro_homography or roll_fusion");
     }
     gyro_homography_ = mode == "gyro_homography";
+    // > 0: look-ahead + crop_aware hybrid (as lookahead_crop_aware in
+    // tools/ablation_replay.cpp). Frame i is published when frame
+    // i + lookahead_frames arrives: the output is that many frames late.
+    const int lookahead_frames = declare_parameter<int>("lookahead_frames", 15);
+    output_crop_ = get_parameter("output_crop").as_double();
+    if (gyro_homography_ && lookahead_frames > 0) {
+      if (get_parameter("rotation_smoothing").as_string() != "crop_aware") {
+        throw std::invalid_argument("lookahead_frames > 0 needs rotation_smoothing crop_aware");
+      }
+      lookahead_.emplace(LookaheadStabilizerConfig{
+          .delay_frames = lookahead_frames, .sigma_frames = 0.0, .crop = output_crop_});
+    }
     camera_info_topic_ = declare_parameter<std::string>("camera_info_topic", "/camera/camera_info");
     camera_hfov_rad_ = declare_parameter<double>("camera_hfov_rad", 1.74);
     const auto mount = declare_parameter<std::vector<double>>(
@@ -119,8 +132,10 @@ public:
     crop_overshoot_pub_ = create_publisher<std_msgs::msg::Float64>("~/crop_overshoot_px", 10);
 
     RCLCPP_INFO(
-      get_logger(), "turbulence_stabilization_node started (mode=%s, camera=%s, imu=%s)",
-      mode.c_str(), camera_topic_.c_str(), imu_topic_.c_str());
+      get_logger(),
+      "turbulence_stabilization_node started (mode=%s, camera=%s, imu=%s, look-ahead %d frames)",
+      mode.c_str(), camera_topic_.c_str(), imu_topic_.c_str(),
+      lookahead_.has_value() ? lookahead_->delay_frames() : 0);
   }
 
 private:
@@ -284,18 +299,13 @@ private:
       return;
     }
     const cv::Mat & image = cv_ptr->image;
+    if (gyro_homography_ && lookahead_.has_value()) {
+      on_image_lookahead(msg, cv_ptr);
+      return;
+    }
 
-    // Warp directly into the outgoing message buffer (no extra copies).
-    auto out_msg = std::make_unique<sensor_msgs::msg::Image>();
-    out_msg->header = msg->header;
-    out_msg->height = msg->height;
-    out_msg->width = msg->width;
-    out_msg->encoding = msg->encoding;
-    out_msg->is_bigendian = msg->is_bigendian;
-    out_msg->step = static_cast<uint32_t>(image.step);
-    out_msg->data.resize(static_cast<size_t>(out_msg->step) * out_msg->height);
-    cv::Mat stabilized(image.rows, image.cols, image.type(), out_msg->data.data(), out_msg->step);
-
+    cv::Mat stabilized;
+    auto out_msg = make_output(*msg, image, stabilized);
     double measured_roll_delta = 0.0;
     double correction_rad = 0.0;
     if (gyro_homography_) {
@@ -304,14 +314,37 @@ private:
     } else {
       correction_rad = stabilize_roll_fusion(image, msg->encoding, stabilized, measured_roll_delta);
     }
+    publish_output(std::move(out_msg), image, stabilized, measured_roll_delta, correction_rad);
+  }
 
+  /// Outgoing message with the header and size of `msg`; `stabilized` is a
+  /// view of its buffer, so the warp writes into it directly (no copies).
+  static std::unique_ptr<sensor_msgs::msg::Image> make_output(
+    const sensor_msgs::msg::Image & msg, const cv::Mat & image, cv::Mat & stabilized)
+  {
+    auto out_msg = std::make_unique<sensor_msgs::msg::Image>();
+    out_msg->header = msg.header;
+    out_msg->height = msg.height;
+    out_msg->width = msg.width;
+    out_msg->encoding = msg.encoding;
+    out_msg->is_bigendian = msg.is_bigendian;
+    out_msg->step = static_cast<uint32_t>(image.step);
+    out_msg->data.resize(static_cast<size_t>(out_msg->step) * out_msg->height);
+    stabilized = cv::Mat(image.rows, image.cols, image.type(), out_msg->data.data(), out_msg->step);
+    return out_msg;
+  }
+
+  void publish_output(
+    std::unique_ptr<sensor_msgs::msg::Image> out_msg, const cv::Mat & image,
+    const cv::Mat & stabilized, double measured_roll_delta, double correction_rad)
+  {
     // The preview is built before the message is moved away, and only at
     // display_rate_hz: resizing two full frames per frame is expensive.
     cv::Mat preview;
     const auto now = std::chrono::steady_clock::now();
     if (display_ && now - last_display_ >= kDisplayPeriod) {
       last_display_ = now;
-      preview = make_preview(image, stabilized, msg->encoding, measured_roll_delta,
+      preview = make_preview(image, stabilized, out_msg->encoding, measured_roll_delta,
           correction_rad);
     }
 
@@ -321,6 +354,57 @@ private:
       cv::imshow("Turbulence stabilization", preview);
       cv::waitKey(1);
     }
+  }
+
+  /// Hybrid: the camera path is smoothed with look-ahead (frames before and
+  /// after), the crop-aware filter runs on that smooth path, and the result
+  /// is clamped to fit the crop of the real frame. Same steps as
+  /// lookahead_crop_aware in tools/ablation_replay.cpp; keep the two in sync.
+  /// The frame and its data wait in pending_ until their output comes out.
+  void on_image_lookahead(
+    const sensor_msgs::msg::Image::ConstSharedPtr & msg, const cv_bridge::CvImageConstPtr & cv_ptr)
+  {
+    const cv::Mat & image = cv_ptr->image;
+    const auto body = attitude_at(rclcpp::Time(msg->header.stamp).seconds());
+    if (!body.has_value()) {
+      if (pending_.empty()) {
+        // No IMU attitude yet: pass the frame through unchanged.
+        cv::Mat stabilized;
+        auto out_msg = make_output(*msg, image, stabilized);
+        image.copyTo(stabilized);
+        publish_output(std::move(out_msg), image, stabilized, 0.0, 0.0);
+      }
+      return;
+    }
+    const cv::Matx33d k = camera_matrix(image.size());
+    pending_.push_back({msg, cv_ptr, k});
+    const auto result = lookahead_->push(*body * body_from_optical_, k, image.size());
+    if (!result.has_value()) {
+      return;
+    }
+    const PendingFrame frame = pending_.front();
+    pending_.pop_front();
+    const cv::Mat & frame_image = frame.cv_ptr->image;
+    const cv::Size size = frame_image.size();
+    (void)rotation_stabilizer_.update(result->target, frame.k, size);
+    const Eigen::Quaterniond target = fit_in_crop(
+      result->camera, rotation_stabilizer_.target_orientation(), frame.k, size, output_crop_);
+    const cv::Matx33d h =
+      stabilizing_homography(result->camera, target, frame.k, size, output_crop_);
+
+    cv::Mat stabilized;
+    auto out_msg = make_output(*frame.msg, frame_image, stabilized);
+    cv::warpPerspective(
+      frame_image, stabilized, h, size, cv::INTER_LINEAR, cv::BORDER_REPLICATE);
+
+    const double correction = Eigen::AngleAxisd(target.conjugate() * result->camera).angle();
+    std_msgs::msg::Float64 correction_msg;
+    correction_msg.data = correction;
+    rotation_correction_pub_->publish(correction_msg);
+    std_msgs::msg::Float64 overshoot_msg;
+    overshoot_msg.data = crop_overshoot_px(result->camera, target, frame.k, size, output_crop_);
+    crop_overshoot_pub_->publish(overshoot_msg);
+    publish_output(std::move(out_msg), frame_image, stabilized, 0.0, correction);
   }
 
   /// 3-axis rotation stabilization. Returns the applied correction angle (rad).
@@ -458,6 +542,12 @@ private:
     double stamp;
     Eigen::Quaterniond orientation;
   };
+  struct PendingFrame
+  {
+    sensor_msgs::msg::Image::ConstSharedPtr msg;
+    cv_bridge::CvImageConstPtr cv_ptr;  // shares msg's buffer
+    cv::Matx33d k;
+  };
   static constexpr double kAttitudeHistoryS = 1.0;
   static constexpr double kMaxImageAheadS = 0.05;
 
@@ -499,6 +589,9 @@ private:
   TranslationTrajectorySmoother translation_smoother_;
   AttitudeEstimator attitude_estimator_;
   RotationStabilizer rotation_stabilizer_;
+  double output_crop_;
+  std::optional<LookaheadStabilizer> lookahead_;
+  std::deque<PendingFrame> pending_;
 
   cv::Mat previous_track_;
   std::optional<double> last_imu_stamp_;

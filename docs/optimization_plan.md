@@ -626,8 +626,9 @@ chosen). Attitude std yaw / pitch / roll: medium 11.0 / 4.2 / 4.5 ->
 - [x] Ablation high wind: 4/10 flights flipped or crashed Gazebo. Fixed
       2026-11-28: reject check (span, tilt) + 3 retries; high n = 9 (seed 6
       flips every time).
-- [ ] SITL grid (2026-11-28): C4 only 23.7% at medium, 0.2% at high; crop 70%
-      gives 37.6%, hybrid 15 frames 43.7% at medium. Decide crop / look-ahead.
+- [x] SITL grid (2026-11-28): C4 only 23.7% at medium, 0.2% at high. Chosen:
+      crop 0.7 + look-ahead 15 frames (500 ms), now the node default
+      (`lookahead_frames`); live high-wind translation jitter -39% vs raw.
 - [ ] Optional: start the replay estimator before the frames, or skip the
       startup boost when the node starts in the air.
 - [ ] High wind (live SITL 2026-11-28): stabilized translation jitter
