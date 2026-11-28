@@ -9,9 +9,10 @@
 #   OUT_ROOT  e.g. ~/ablation; the run goes to OUT_ROOT/w<WIND>_s<SEED>/
 #   --images  also record /camera/image_raw (for M5, roll_fusion, video)
 #
-# Steps: test_env.sh (no QGC, no node, takeoff to 5 m) -> ground-truth pose
-# bridge -> wait SETTLE_S -> ros2 bag record for DURATION_S (wall clock) ->
-# stop everything -> export_bag.py -> meta.txt.
+# Steps: test_env.sh (no QGC, no node, takeoff to 5 m) -> wait SETTLE_S ->
+# ros2 bag record + record_gt.py for DURATION_S (wall clock) ->
+# stop everything -> export_bag.py (exit 3 and move the run to
+# OUT_ROOT/rejected/ if the drone flipped or Gazebo stopped) -> meta.txt.
 # Runs everything itself: do not use while another SITL session is open.
 set -euo pipefail
 
@@ -58,23 +59,37 @@ set +u
 set -u
 export GZ_IP=127.0.0.1
 unset GZ_CONFIG_PATH
-ros2 run ros_gz_bridge parameter_bridge --ros-args \
-  -p config_file:="$PROJECT_DIR/config/gz_bridge_ground_truth.yaml" > "$RUN/gt_bridge.log" 2>&1 &
 
 echo "Waiting ${SETTLE_S}s (climb + wind settle)..."
 sleep "$SETTLE_S"
 
-TOPICS=(/imu /camera/camera_info /gt/pose /clock)
+TOPICS=(/imu /camera/camera_info /clock)
 [ "$IMAGES" = "1" ] && TOPICS+=(/camera/image_raw)
-echo "Recording ${DURATION_S}s: ${TOPICS[*]}"
+echo "Recording ${DURATION_S}s: ${TOPICS[*]} + ground truth (gz)"
+# Ground truth straight from gz-transport (record_gt.py), not through the bag.
+timeout -s INT "$DURATION_S" /usr/bin/python3 "$PROJECT_DIR/scripts/ablation/record_gt.py" \
+  "$RUN/gt_raw.csv" > "$RUN/gt.log" 2>&1 &
+GT_PID=$!
 timeout -s INT "$DURATION_S" ros2 bag record -s mcap --storage-preset-profile zstd_fast \
   -o "$RUN/bag" "${TOPICS[@]}" > "$RUN/record.log" 2>&1 || true
+wait "$GT_PID" || true
 [ -d "$RUN/bag" ] || { echo "ERROR: no bag written, see $RUN/record.log"; exit 1; }
 
 cleanup
 trap - EXIT
 
-/usr/bin/python3 "$PROJECT_DIR/scripts/ablation/export_bag.py" "$RUN/bag" "$RUN/csv"
+# Reject a flight in which the drone flipped or Gazebo stopped (high wind,
+# LOG.md 2026-11-28): frames must span 90% of the recording, tilt <= 60 deg.
+rc=0
+/usr/bin/python3 "$PROJECT_DIR/scripts/ablation/export_bag.py" "$RUN/bag" "$RUN/csv" \
+  --gt "$RUN/gt_raw.csv" --min-span "$((DURATION_S * 9 / 10))" --max-tilt 60 || rc=$?
+if [ "$rc" = "3" ]; then
+  mkdir -p "$OUT_ROOT/rejected"
+  mv "$RUN" "$OUT_ROOT/rejected/$(basename "$RUN")_$(date +%Y%m%d_%H%M%S)"
+  echo "REJECTED: moved to $OUT_ROOT/rejected/"
+  exit 3
+fi
+[ "$rc" = "0" ] || exit "$rc"
 {
   echo "wind=$WIND"
   echo "seed=$SEED"

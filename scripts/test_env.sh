@@ -171,6 +171,15 @@ set +u
 # shellcheck disable=SC1091
 . "$PX4_ROOTFS/gz_env.sh"
 set -u
+# Same server.config with dynamic_pose/info at 250 Hz (default 60 Hz, 50 Hz
+# measured): the ablation ground truth (scripts/ablation/record_gt.py) needs
+# >= 100 Hz. The copy goes to .run/, the PX4 folder is not changed.
+GZ_SERVER_CONFIG="$RUN_DIR/server.config"
+sed 's|name="gz::sim::systems::SceneBroadcaster"/>|name="gz::sim::systems::SceneBroadcaster"><dynamic_pose_hertz>250</dynamic_pose_hertz></plugin>|' \
+  "$GZ_SIM_SERVER_CONFIG_PATH" > "$GZ_SERVER_CONFIG"
+grep -q "<dynamic_pose_hertz>" "$GZ_SERVER_CONFIG" || {
+  echo "ERROR: SceneBroadcaster not found in $GZ_SIM_SERVER_CONFIG_PATH"; exit 1; }
+export GZ_SIM_SERVER_CONFIG_PATH="$GZ_SERVER_CONFIG"
 nohup "$GZ_BIN" sim --verbose=1 -r -s "$WORLD_FILE" > "$LOG_DIR/gazebo.log" 2>&1 &
 echo $! > "$RUN_DIR/gz_server.pid"; disown
 nohup "$GZ_BIN" sim -g > "$LOG_DIR/gazebo_gui.log" 2>&1 &

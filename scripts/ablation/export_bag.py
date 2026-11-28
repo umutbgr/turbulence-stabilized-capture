@@ -2,16 +2,19 @@
 """Exports one recorded flight (rosbag2) to the CSV files `ablation_replay`
 reads (docs/ablation_plan.md, section 2).
 
-  /usr/bin/python3 scripts/ablation/export_bag.py BAG_DIR OUT_DIR \
-      [--model x500_mono_cam_0] [--mount 0 0 0]
+  /usr/bin/python3 scripts/ablation/export_bag.py BAG_DIR OUT_DIR --gt GT_CSV \
+      [--mount 0 0 0] [--min-span S] [--max-tilt DEG]
 
 Topics: /imu (sensor_msgs/Imu), /camera/camera_info (one per frame, its
-stamps are the frame stamps), /gt/pose (tf2_msgs/TFMessage, the Gazebo
-dynamic_pose/info bridged by config/gz_bridge_ground_truth.yaml).
+stamps are the frame stamps). GT_CSV: the true orientation written by
+record_gt.py (t, qw, qx, qy, qz; sim time, same clock as the bag stamps).
 Writes imu.csv, frames.csv, gt.csv, camera.csv into OUT_DIR.
+Exit code 3 (REJECT) when the frames span less than --min-span s or the
+drone tilts more than --max-tilt deg (it flipped or Gazebo stopped).
 """
 import argparse
 import csv
+import math
 import os
 import sys
 
@@ -19,7 +22,7 @@ import rosbag2_py
 from rclpy.serialization import deserialize_message
 from rosidl_runtime_py.utilities import get_message
 
-IMU, INFO, GT = "/imu", "/camera/camera_info", "/gt/pose"
+IMU, INFO = "/imu", "/camera/camera_info"
 
 
 def stamp(header):
@@ -31,8 +34,11 @@ def main():
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("bag")
     p.add_argument("out")
-    p.add_argument("--model", default="x500_mono_cam_0",
-                   help="child_frame_id of the drone in /gt/pose")
+    p.add_argument("--gt", required=True, help="CSV from record_gt.py")
+    p.add_argument("--min-span", type=float, default=0.0,
+                   help="reject the run below this frame span (s, sim time)")
+    p.add_argument("--max-tilt", type=float, default=180.0,
+                   help="reject the run above this tilt from level (deg)")
     p.add_argument("--mount", nargs=3, type=float, default=[0.0, 0.0, 0.0],
                    metavar=("ROLL", "PITCH", "YAW"),
                    help="camera_mount_rpy of params.yaml (rad)")
@@ -42,34 +48,29 @@ def main():
     reader.open(rosbag2_py.StorageOptions(uri=args.bag, storage_id=""),
                 rosbag2_py.ConverterOptions("", ""))
     types = {t.name: t.type for t in reader.get_all_topics_and_types()}
-    missing = [t for t in (IMU, INFO, GT) if t not in types]
+    missing = [t for t in (IMU, INFO) if t not in types]
     if missing:
         sys.exit(f"ERROR: topics missing in {args.bag}: {missing}; present: {sorted(types)}")
-    reader.set_filter(rosbag2_py.StorageFilter(topics=[IMU, INFO, GT]))
-    msg_type = {t: get_message(types[t]) for t in (IMU, INFO, GT)}
+    reader.set_filter(rosbag2_py.StorageFilter(topics=[IMU, INFO]))
+    msg_type = {t: get_message(types[t]) for t in (IMU, INFO)}
 
-    imu, frames, gt = [], [], []
+    imu, frames = [], []
     camera = None
-    gt_names = set()
     while reader.has_next():
         topic, data, _ = reader.read_next()
         msg = deserialize_message(data, msg_type[topic])
         if topic == IMU:
             w, a = msg.angular_velocity, msg.linear_acceleration
             imu.append((stamp(msg.header), w.x, w.y, w.z, a.x, a.y, a.z))
-        elif topic == INFO:
+        else:
             frames.append(stamp(msg.header))
             if camera is None:
                 camera = (list(msg.k), msg.width, msg.height)
-        else:
-            for tf in msg.transforms:
-                gt_names.add(tf.child_frame_id)
-                if tf.child_frame_id == args.model:
-                    q = tf.transform.rotation
-                    gt.append((stamp(tf.header), q.w, q.x, q.y, q.z))
 
+    with open(args.gt, newline="") as f:
+        gt = [tuple(float(v) for v in row) for row in list(csv.reader(f))[1:]]
     if not gt:
-        sys.exit(f"ERROR: no pose for '{args.model}' in {GT}; frames seen: {sorted(gt_names)[:20]}")
+        sys.exit(f"ERROR: no ground-truth rows in {args.gt} (see record_gt.py output)")
     if camera is None or not imu:
         sys.exit("ERROR: no camera_info or no IMU messages")
 
@@ -108,6 +109,14 @@ def main():
         print(f"WARNING: only {span:.1f} s of frames (sim time); 60 s are evaluated after a "
               "5 s warm-up. Gazebo probably ran slower than real time: record longer "
               "(--duration) or reduce the load.", file=sys.stderr)
+    # Tilt of body z from world z: cos = 1 - 2 (qx^2 + qy^2).
+    max_tilt = max(math.degrees(math.acos(max(-1.0, min(1.0, 1.0 - 2.0 * (g[2] ** 2 + g[3] ** 2)))))
+                   for g in gt)
+    if span < args.min_span or max_tilt > args.max_tilt:
+        print(f"REJECT: frame span {span:.1f} s (min {args.min_span:.1f}), max tilt "
+              f"{max_tilt:.1f} deg (max {args.max_tilt:.1f}): the drone flipped or Gazebo "
+              "stopped.", file=sys.stderr)
+        sys.exit(3)
     if gt_hz < 100.0:
         print(f"WARNING: ground-truth pose rate {gt_hz:.0f} Hz < 100 Hz: the M1 jitter metric "
               "is biased. Raise the pose rate (see docs/ablation_plan.md section 11).",

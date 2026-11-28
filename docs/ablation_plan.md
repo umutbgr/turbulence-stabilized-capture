@@ -146,7 +146,7 @@ shell/ROS scripts have not run.
 
 | file | task | status |
 |---|---|---|
-| `config/gz_bridge_ground_truth.yaml` | 1: Gazebo `dynamic_pose/info` -> `/gt/pose` (TFMessage) | to verify: topic, child_frame_id `x500_mono_cam_0`, frame vs IMU |
+| `scripts/ablation/record_gt.py` | 1: Gazebo `dynamic_pose/info` (250 Hz, `test_env.sh` server.config copy) -> `gt_raw.csv`. Replaces `config/gz_bridge_ground_truth.yaml`: ros_gz_bridge Pose_V -> TFMessage left names and stamps empty (2026-11-28) | to verify: frame vs IMU |
 | `scripts/test_env.sh` `--seed N`, `--no-node` | 2 | syntax checked |
 | `scripts/ablation/record_run.sh` | 2: one flight -> bag -> CSV | not run |
 | `scripts/ablation/export_bag.py` | 2: bag -> `imu/frames/gt/camera.csv` | not run (needs rosbag2_py) |
@@ -180,7 +180,7 @@ First steps on Ubuntu:
 ```bash
 (cd ros2_ws && colcon build --symlink-install --packages-select turbulence_stabilization)
 python3 scripts/ablation/test_eis_metrics.py
-# one short trial run, then check /gt/pose and the CSVs before the grid
+# one short trial run, then check gt_raw.csv and the CSVs before the grid
 ./scripts/ablation/record_run.sh medium 1 ~/ablation --images --duration 20
 ./scripts/ablation/run_all.sh replay ~/ablation && ./scripts/ablation/run_all.sh analyze ~/ablation
 ```

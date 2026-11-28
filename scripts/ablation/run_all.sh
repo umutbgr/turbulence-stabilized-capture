@@ -12,7 +12,8 @@
 # IMAGE_SEEDS (default "1 2 3": these runs also record images).
 # Recording stops after an image run whose bag is larger than
 # MAX_IMAGE_BAG_MB (default 8000), so a high camera resolution does not fill
-# the disk. Finished runs are skipped on the next call.
+# the disk. Finished runs are skipped on the next call. A flight in which
+# the drone flipped or Gazebo stopped is rejected and recorded again (3 tries).
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -33,7 +34,18 @@ case "$STEP" in
       for seed in $SEEDS; do
         img=""
         [[ " $IMAGE_SEEDS " == *" $seed "* ]] && img="--images"
-        "$HERE/record_run.sh" "$wind" "$seed" "$OUT_ROOT" $img
+        # A rejected flight (exit 3: flipped / Gazebo stopped) is recorded again.
+        for try in 1 2 3; do
+          rc=0
+          "$HERE/record_run.sh" "$wind" "$seed" "$OUT_ROOT" $img || rc=$?
+          [ "$rc" = "3" ] || break
+          echo "RETRY $try/3: w${wind}_s${seed} rejected"
+        done
+        if [ "$rc" = "3" ]; then
+          echo "GIVE UP: w${wind}_s${seed} rejected 3 times, see $OUT_ROOT/rejected/"
+          continue
+        fi
+        [ "$rc" = "0" ] || exit "$rc"
         if [ -n "$img" ]; then
           mb=$(du -sm "$OUT_ROOT/w${wind}_s${seed}/bag" | cut -f1)
           if [ "$mb" -gt "$MAX_IMAGE_BAG_MB" ]; then

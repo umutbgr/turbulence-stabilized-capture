@@ -614,7 +614,24 @@ chosen). Attitude std yaw / pitch / roll: medium 11.0 / 4.2 / 4.5 ->
       [0, 1.5707, 0]) in the landing world; add a crop/limit for large
       corrections.
 - [x] Verify/correct the IMU-camera axis alignment (done 2026-10-11: axis x, sign +1).
-- [ ] Add unit tests (gtest).
+- [x] Add unit tests (gtest). (22 gtests pass on Ubuntu, 2026-11-28)
+- [x] Ablation ground truth: ros_gz_bridge dropped names and stamps of
+      `dynamic_pose/info` (Pose_V -> TFMessage), rate 53 Hz. Fixed
+      2026-11-28: `record_gt.py` (gz-transport) + 250 Hz server.config copy.
+- [x] Ablation trial run: C4c_oracle worse than C4 (0.215 vs 0.197). The
+      20 s run was too short; on 75 s oracle = C4 (0.213 / 0.212).
+- [x] AttitudeEstimator jump up to 0.51 deg/frame: the 5 s startup gain
+      phase (replay starts in the air); inside the 5 s metric warm-up, so
+      results are not affected (LOG.md 2026-11-28).
+- [x] Ablation high wind: 4/10 flights flipped or crashed Gazebo. Fixed
+      2026-11-28: reject check (span, tilt) + 3 retries; high n = 9 (seed 6
+      flips every time).
+- [ ] SITL grid (2026-11-28): C4 only 23.7% at medium, 0.2% at high; crop 70%
+      gives 37.6%, hybrid 15 frames 43.7% at medium. Decide crop / look-ahead.
+- [ ] Optional: start the replay estimator before the frames, or skip the
+      startup boost when the node starts in the air.
+- [ ] High wind (live SITL 2026-11-28): stabilized translation jitter
+      16.3 px vs raw 12.8 px; roll only 5% lower.
 - [ ] Landing: test at medium/high wind, re-check the triangle false
       positive with the final model, find the cause of the second-arm denial.
 - [ ] Verify the downward-camera gyro sign (`imu_roll_axis z`, sign -1).

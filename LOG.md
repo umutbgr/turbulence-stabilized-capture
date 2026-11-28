@@ -1957,3 +1957,139 @@ only watches the camera and takes over when it sees the pad.
   first seconds of the mission, or is "take over whenever the camera
   sees a pad" right for the Teknofest task?
 - Medium wind in mission mode: 2 runs only (0.135 / 0.396 m).
+
+## 2026-11-28 — Ubuntu bring-up of the ablation tools + live SITL timing
+
+- **Build / unit tests:** `colcon build` passes. gtest 22/22
+  (`test_rotation_stabilizer` 9, `test_lookahead_stabilizer` 5,
+  `test_attitude_estimator` 8), `test_eis_metrics.py` 11/11. Lint: 95
+  failures (copyright 19, cpplint 25, flake8 36, pep257 4, uncrustify 6),
+  decision still open.
+- **Synthetic ablation** (`run_all.sh synthetic/replay/analyze`, 26 s + 9 s
+  + 22 s): C4 83 / 68 / 29 %, C5 66 / 58 / 41 %, C6 83 / 71 / 40 %
+  (low / medium / high). Same as `docs/ablation_plan.md` §11, so the Ubuntu
+  build with real OpenCV behaves like the Windows build.
+- **Live SITL, `test_env.sh low --takeoff --no-qgc --seed 1`**, wind changed
+  with `--wind`, RTF 1.00, 30 s per measurement. Node latency =
+  arrival(stabilized) - arrival(raw), same header stamp, one Python probe:
+
+| wind | latency p50 / p95 / max (ms) | output rate (Hz, stamps) | raw roll / trans | stabilized roll / trans |
+|---|---|---|---|---|
+| low | 7.7 / 16.0 / 19.3 | 23.5 (raw 21.6) | 0.024 deg / 0.47 px | 0.005 deg / 0.08 px |
+| medium | 8.0 / 16.7 / 42.0 | 22.7 (raw 25.3) | 0.143 deg / 3.10 px | 0.092 deg / 2.72 px |
+| high | 8.3 / 16.7 / 20.6 | 22.5 (raw 24.8) | 0.554 deg / 12.81 px | 0.525 deg / 16.31 px |
+
+  Jitter with `measure_jitter.py` (flow, consecutive pairs only; 253-355
+  stabilized pairs). At high wind the stabilized translation is worse than
+  raw (+27%).
+
+### Error log
+
+1. **Ground-truth pose has no names and no stamps (open)**
+   - Error: `record_run.sh medium 1 ~/ablation --images --duration 20`:
+     `ERROR: no pose for 'x500_mono_cam_0' in /gt/pose; frames seen: ['']`.
+   - Cause: ros_gz_bridge `gz.msgs.Pose_V -> tf2_msgs/TFMessage` leaves
+     `child_frame_id`, `frame_id` and the stamp empty (all 7 transforms
+     per message: '' '' 0 0). Also the rate is 53 Hz (1025 messages in
+     19.2 s), below the 100 Hz limit of `export_bag.py`.
+   - Fix: not applied. Options: record `dynamic_pose/info` with a small
+     gz-transport recorder that writes `gt.csv` with names and sim stamps,
+     and raise `<dynamic_pose_hertz>` in the world. (Transform 0 is the
+     model in the world frame, but without stamps it cannot be aligned.)
+   - Fix (same day): new `scripts/ablation/record_gt.py` reads
+     `dynamic_pose/info` with gz-transport and writes `gt_raw.csv` (name
+     filter, Pose_V header stamp = sim time); `record_run.sh` runs it next
+     to `ros2 bag record`; `export_bag.py --gt` copies it to `gt.csv`.
+     `test_env.sh` writes a copy of PX4's server.config to
+     `.run/server.config` with SceneBroadcaster
+     `<dynamic_pose_hertz>250</dynamic_pose_hertz>` (PX4 folder not
+     changed). `config/gz_bridge_ground_truth.yaml` removed.
+   - Result: 20 s trial (`record_run.sh medium 1 ~/ablation --images
+     --duration 20`, 62 s wall): 4826 IMU (250 Hz), 585 frames (31.2 Hz),
+     3403 poses (250 Hz), bag 58 MB (75 s ≈ 220 MB). Replay 0 s, analyze
+     3 s. GT body rate vs IMU gyro: corr 0.974 / 0.994 / 0.976 on x / y / z
+     (same axes), lowest error at 0..+4 ms offset (no time shift).
+
+2. **Sanity check: oracle worse than C4 on the trial run (open)**
+   - Error: `report.md`: C4_full 0.197 deg/frame (26.0%), C4c_oracle
+     0.215 (19.2%); "oracle worse than C4 by >5% in 1/1 runs".
+     C4c_oracle and C4a_no_accel give the same numbers in every column.
+   - Cause: not known. Not the axes or the time offset (see 1). One 20 s
+     run only (n = 1, 14 s evaluated).
+   - Fix: none needed. 75 s run (`record_run.sh medium 1 ~/ablation
+     --images`, wall about 2.5 min): 18542 IMU (250 Hz), 2248 frames
+     (74.1 s, 31.2 Hz), 12032 poses (125 Hz: lower than 250 with the image
+     topic; still >= 100 Hz), bag 220 MB. C0 0.279, C4 0.212 (24.1%),
+     C4a_no_accel 0.212, C4c_oracle 0.213 deg/frame, C6 0.227 (18.8%),
+     C5 0.252: sanity check passes (0/1). The 20 s trial was too short.
+   - Why oracle = C4a_no_accel: Gazebo's IMU has no gyro noise or bias,
+     so pure gyro integration equals the truth (est-vs-true error change
+     0.0012 deg/frame rms, oracle 0.0009).
+   - New finding (open): in C4_full the accelerometer correction makes
+     the estimate jump: est-vs-true error change 0.053 deg/frame rms,
+     max 0.51 deg in one frame. At medium wind the estimator is not the
+     limit (oracle = C4); the crop band is (79-85% of frames in band, H1).
+   - Cause of the jump (found): all large jumps are at 1-5 s after the
+     replay start (largest 2.9-3.2 s): the startup phase of
+     AttitudeEstimator (`kStartupS` 5 s, gains x4, integral x16). The
+     replay starts in the air, tilted, so the boosted gain pulls hard.
+     Error change per frame: 1-5 s rms 0.191 / max 0.507 deg;
+     5-10 s 0.024 / 0.063; 10-74 s 0.030 / 0.097 (gyro only: 0.0012).
+     `eis_metrics.py` trims a 5 s warm-up, so the jump is not in the
+     results. In the live node it happens only if the node starts in the
+     air (normally it starts on the ground).
+   - Remaining after 5 s (not a bug, limit of the method): in flight the
+     accelerometer reads thrust + drag, not gravity, so the correction
+     pulls the estimate toward "body level" (H4). At medium wind this
+     costs nothing measurable (C4 0.212 = C4a_no_accel 0.212).
+   - Fix: none applied.
+
+3. **`test_env.sh` restart from the agent shell stopped at "Waiting for
+   the world" (exit 144)**
+   - Cause: likely the cleanup step stops processes of the calling shell.
+   - Fix: start it detached (`setsid nohup ... &`). Result: environment
+     and window up.
+
+## 2026-11-28 — Full ablation grid in SITL (40 flights)
+
+- `run_all.sh record ~/ablation`: 4592 s (76 min) for 39 flights
+  (wmedium_s1 from before was skipped), 2.2 GB. Replay 10 s, analyze 21 s.
+  Every valid run: 74.2-74.3 s of frames, 31.2 Hz, IMU 250 Hz, poses
+  125-250 Hz.
+- Report: `~/ablation/report.md`. All sanity checks pass (oracle never
+  >5% worse than C4; 0 m/s C4 0.002 deg/frame).
+
+| wind | C0 raw | C4 crop_aware | C6 hybrid 2f | C5 look-ahead 6f | oracle | n |
+|---|---|---|---|---|---|---|
+| 0 | 0.013 | 0.002 (83.0%) | 83.0% | 3.7% | 100% | 10 |
+| low | 0.040 | 0.005 (86.8%) | 86.9% | 9.8% | 95.2% | 10 |
+| medium | 0.285 | 0.218 (23.7%) | 23.4% | 9.6% | 27.6% | 10 |
+| high | 0.930 | 0.929 (0.2%) | 3.0% | 9.7% | 1.5% | 6 |
+
+  Medium sweeps: crop 70% 37.6%, decay 0.90 29.2%, hybrid 15 frames
+  (500 ms) 43.7%, time constant 1 s 12.7% (3 s default 23.7%).
+- The SITL result is much lower than the synthetic pre-study at medium /
+  high (synthetic C4 68% / 29%). The estimator is not the limit (oracle
+  only 4 / 1 points better); the crop band is (77% / 86% of frames in
+  band): H1 supported.
+
+### Error log
+
+1. **High wind: 4 of 10 flights invalid (open)**
+   - Error: whigh_s2: Gazebo server aborted in ODE (`dDebug` -> `abort`)
+     after PX4 "Attitude failure (roll)", "Gyro 0 clipping", "Failsafe:
+     blind land"; 14.7 s of data. whigh_s6, s8, s9: tilt 180 deg for the
+     whole recording (drone flipped before the recording started).
+     Valid high runs fly at 25-30 deg median tilt, max 37-47 deg.
+   - Cause: 14 m/s mean wind with gusts is at the limit of the x500;
+     `record_run.sh` does not check that the drone is still flying.
+   - Fix (same day): `export_bag.py --min-span --max-tilt` exits with 3
+     (REJECT); `record_run.sh` passes 90% of the duration and 60 deg and
+     moves a rejected run to `OUT_ROOT/rejected/`; `run_all.sh record`
+     records a rejected flight again (3 tries, then GIVE UP and go on).
+     Offline check: the 4 bad runs give exit 3, whigh_s1 / s10 give 0.
+   - Result: `WINDS=high run_all.sh record ~/ablation`, 1060 s. s2 took 3
+     tries (60.6 deg, then flipped), s8 2 tries (Gazebo stopped at
+     14.6 s), s9 1 try, s6 rejected 3 times (flipped, max 117-180 deg):
+     high has n = 9 (without s6). High: C0 0.942, C4 0.945 (-0.3%), C6
+     2.8%, C5 9.6%, oracle 1.1%; oracle check 0/9.
