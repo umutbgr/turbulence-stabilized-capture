@@ -2158,3 +2158,9 @@ User choice (from the crop x delay table above): crop 70%, 15 frames.
   pairs), so the high numbers are on fewer pairs.
 - NOTE: the lander reads `/camera/image_raw`, so the 500 ms do not reach
   it. Phase 2 (latency) must count this delay on `~/stabilized`.
+
+## 2026-11-28 — Push
+
+- Commits e820341 (ground truth recorder, reject check) and e3cfc70
+  (look-ahead hybrid in the node) and this log entry pushed to
+  `origin/main` (no Claude lines in the messages).
