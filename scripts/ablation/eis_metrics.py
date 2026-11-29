@@ -111,6 +111,49 @@ def rms_deg(x: np.ndarray) -> float:
 
 
 @dataclass
+class EstimatorError:
+    err_deg: float        # RMS angle of E = R_true R_est^T after removing its mean
+    step_deg: float       # RMS frame-to-frame change of E (what reaches the image)
+    align_ratio: float    # step_deg / min(step with R_true shifted by -1 or +1 frame)
+
+
+def _error_step(fr: Frames, shift: int) -> float:
+    """RMS frame-to-frame change of R_true[k + shift] * R_est[k]^T."""
+    n = len(fr.t)
+    a, b = max(0, -shift), min(n, n - shift)
+    if b - a < 3:
+        return float("nan")
+    e = fr.r_true[a + shift:b + shift] * fr.r_est[a:b].inv()
+    return rms_deg(np.linalg.norm(frame_to_frame(e, fr.t[a:b]), axis=1))
+
+
+def estimator_error(fr: Frames) -> EstimatorError:
+    """Error of the attitude estimate against ground truth, free of the
+    constant offset between the two world frames (the estimator's yaw starts
+    anywhere).
+
+    E = R_true * R_est^T is the rotation the stabilizer gets wrong; only its
+    changes reach the image (R_out = E * R_tgt). align_ratio checks the
+    time alignment and axes of the pipeline: with the right stamps E changes
+    much less than with the truth shifted by one frame (synthetic runs: 0.08;
+    a 10 ms stamp offset: 0.63). Wrong axes make E follow the motion, so the
+    ratio goes to about 1."""
+    e = fr.r_true * fr.r_est.inv()
+    err = rms_deg((e.mean().inv() * e).magnitude())
+    step = _error_step(fr, 0)
+    shifted = [s for s in (_error_step(fr, -1), _error_step(fr, 1)) if not np.isnan(s)]
+    if not shifted or np.isnan(step):
+        ratio = float("nan")
+    elif min(shifted) > 0.0:
+        ratio = step / min(shifted)
+    else:
+        # a shifted truth fits exactly: off by a whole frame (inf), or no
+        # motion at all, so alignment cannot be judged (nan)
+        ratio = float("inf") if step > 0.0 else float("nan")
+    return EstimatorError(err, step, float(ratio))
+
+
+@dataclass
 class Metrics:
     frames: int
     pairs: int
@@ -126,6 +169,9 @@ class Metrics:
     band_mean: float           # mean band weight (0 hold .. 1 follow fully)
     update_p50_us: float       # replay update() time, M4 is measured live
     update_p95_us: float
+    est_err_deg: float         # estimator error, see estimator_error()
+    est_err_step_deg: float
+    est_align_ratio: float
 
     def as_dict(self):
         return asdict(self)
@@ -141,6 +187,7 @@ def compute(fr: Frames, warmup_s: float = 5.0) -> Metrics:
         follow = rms_deg((lowpass(fr.r_true, fr.t, FOLLOW_LOWPASS_HZ).inv() * r_out).magnitude())
     except ValueError:
         shake = follow = float("nan")
+    est = estimator_error(fr)
     return Metrics(
         frames=len(fr.t),
         pairs=len(d),
@@ -156,4 +203,7 @@ def compute(fr: Frames, warmup_s: float = 5.0) -> Metrics:
         band_mean=float(np.mean(fr.band_w)),
         update_p50_us=float(np.percentile(fr.update_us, 50)),
         update_p95_us=float(np.percentile(fr.update_us, 95)),
+        est_err_deg=est.err_deg,
+        est_err_step_deg=est.step_deg,
+        est_align_ratio=est.align_ratio,
     )

@@ -1958,6 +1958,343 @@ only watches the camera and takes over when it sees the pad.
   sees a pad" right for the Teknofest task?
 - Medium wind in mission mode: 2 runs only (0.135 / 0.396 m).
 
+## 2026-11-13 — Ablation tooling for the EIS study (user: "2 projeden birini geliştirmeye devam et")
+
+Context of the session: the user asked whether the project is CV-ready.
+Answer given: the content is CV-worthy (measured ~95% jitter cut at low
+wind, ~35% at medium in live SITL), the repo is not yet a showcase (no
+images/video, results buried in docs, stale "Next steps", LOG.md
+committed, 21 MB weights in git, repo private). The thesis focus was set
+to EIS (landing = application example); the ablation design is
+`docs/ablation_plan.md`; the plan was also written to the user's
+Desktop `yapılacaklar.txt`. Then the user left and asked me to keep
+developing one project: I implemented the ablation tooling.
+
+**What was added** (details and status table: `docs/ablation_plan.md` §9)
+- `config/gz_bridge_ground_truth.yaml`: Gazebo `dynamic_pose/info` ->
+  `/gt/pose` (tf2_msgs/TFMessage) for the ground-truth attitude.
+- `scripts/test_env.sh`: `--seed N` (passed to `inject_wind.py`) and
+  `--no-node`.
+- `scripts/ablation/record_run.sh`, `run_all.sh`: record one flight / the
+  grid (4 winds x 10 seeds, images for seeds 1-3, stops if an image bag
+  exceeds 8 GB), replay, analyze.
+- `scripts/ablation/export_bag.py`: bag -> imu/frames/gt/camera CSV.
+- `ros2_ws/.../tools/ablation_replay.cpp` (+ CMake target): runs
+  AttitudeEstimator + RotationStabilizer for every configuration on the
+  same recorded input; toggles C4-a (no accel), C4-b (no interpolation),
+  C4-c (oracle attitude); perturbations: gyro bias/noise, time offset,
+  15 Hz. No ROS dependency.
+- `scripts/ablation/make_configs.py`: 31 configurations (main, sweeps,
+  robustness).
+- `scripts/ablation/eis_metrics.py` + `test_eis_metrics.py`: M1 jitter
+  of R_out = R_true * R_est^T * R_tgt (per axis), M1b shake above 1 Hz,
+  M2 border, M3 following error. 10 unit tests pass.
+- `scripts/ablation/analyze_ablation.py`: runs.csv, report.md (T1, T2,
+  sweeps, robustness, sanity checks, Wilcoxon), figures F1-F4.
+
+**Verification**
+- Python: 10/10 unit tests; synthetic end-to-end run (190 run x config
+  rows -> report + 4 figures, plots checked by eye) in a scratch venv.
+  The synthetic numbers mean nothing; they only exercise the code.
+- NOT verified: the C++ tool was not compiled (no Eigen/OpenCV/ROS on
+  this Windows machine); shell scripts only `bash -n`; nothing ran in
+  SITL. First steps on Ubuntu: `docs/ablation_plan.md` §9.
+
+### Error log
+
+1. **`gh` not installed on Windows**
+   - Fix: used git directly and the anonymous GitHub API (repo returns
+     404 = private, as required).
+   - Follow-on: none.
+
+2. **C++ cannot be built here** (no Eigen, OpenCV, ROS)
+   - Fix: none possible locally; kept the tool small, without rosbag2_cpp
+     (CSV input), and moved all metric math to tested Python.
+   - Follow-on (open): compile errors may appear on Ubuntu; the replay's
+     `attitude_at()` is a copy of the node's and can drift out of sync.
+
+3. **Test bug: `Rotation.from_euler("x", array)` wants shape (N, 1)**
+   - Fix: build the rotation with the test's own `about()` helper.
+   - Result: 10/10 pass.
+
+4. **Found: `test_env.sh` help printed lines 2-27, cutting off the
+   `--stop` line** (pre-existing)
+   - Fix: with the two new usage lines the range is now 2-30.
+   - Follow-on: none; the range must be updated again if the header
+     changes.
+
+5. **`run_all.sh` header promised a bag-size check that was not there**
+   - Fix: implemented (`MAX_IMAGE_BAG_MB`, default 8000).
+   - Follow-on: the check runs after the run, so one oversized bag is
+     still written.
+
+6. **Recording time estimate too low (~1 h 15 min)**
+   - Fix: ~2-3 min per run, ~2 h for 40 runs.
+
+7. **Possible effects of the changes (checked)**
+   - `--seed` adds an argument to the `inject_wind.py` command line; the
+     `stop_env.sh` pattern `[i]nject_wind.py` still matches.
+   - `--no-node` skips step 7 completely, so with `--landing` it also
+     skips the lander (accepted; not used together).
+   - Normal `test_env.sh` runs without the new options are unchanged.
+   - Nothing was committed or pushed.
+
+### Points to watch (for the next steps on Ubuntu)
+
+- Nothing is committed: copy or commit+push the new files before working
+  on Ubuntu (list in `YAPILACAKLAR.md` §1).
+- `record_run.sh` / `run_all.sh record` start and stop the whole
+  environment (`test_env.sh --stop`): never run them while another SITL
+  session is open.
+- First a 20 s trial run; check that `gt.csv` is not empty (drone name
+  `x500_mono_cam_0`, else `export_bag.py --model`), that the ground truth
+  and the IMU share the same axes (oracle C4-c must not be worse than
+  C4), and the size of an image bag before recording the grid.
+- `arrival_delay_s` = 0.02 s is an assumption; measure the real
+  stamp-to-arrival delay in a live run (affects C4-b and the offset
+  sweep).
+- `attitude_at()` in `tools/ablation_replay.cpp` is a copy of the node's;
+  change both together.
+- The seed repeats the wind, not the whole flight (PX4 sensor noise,
+  timing): the 10 seeds are a sample, not exact repeats.
+- `--no-node` together with `--landing` also skips the lander.
+- C1 (roll_fusion), M4 (live processing time) and M5 (optical flow
+  cross-check) are not in the replay; they are measured by hand
+  (`YAPILACAKLAR.md` §2). Measure one node at a time.
+- The synthetic test numbers (e.g. 96%) were made up and only exercise
+  the code; use only measured numbers in the README, CV or video.
+- Project to-do list: `YAPILACAKLAR.md` (Turkish, untracked).
+
+## 2026-11-13 (2) — Code review for likely weaknesses + in-band diagnostic (user: "eksiklikleri ablasyon testinden bulabildin mi yoksa ubuntu mu lazım")
+
+Answer given: the real ablation needs Ubuntu (SITL recordings + building
+the C++ tool); the synthetic run only tested the code. What could be done
+here: read the algorithm code and turn likely weaknesses into hypotheses
+the ablation will test. Result: 6 hypotheses, `docs/ablation_plan.md` §10.
+
+**Main finding (H1):** at medium/high wind the sway (medium pitch std
+3.4 deg, high 7.5-9.5 deg) is about as large as the crop margin (~6.8 deg
+at the center, the inner region holds still only within about half of
+it), so `crop_aware` spends most frames in the outer band and passes the
+jitter through. This fits the earlier measurements (window 7-9 px from
+the edge at high wind; recentering and a 30% crop did not help) and the
+weak medium-wind result (~35%). The principled fix is a look-ahead
+smoother (H2), which trades output delay for stability, and connects
+the thesis to phase 2 (latency). Other hypotheses: unobservable yaw bias
+uses up the margin (H3), horizontal gust accelerations leak into
+roll/pitch through the magnitude-only accel gate (H4), per-frame filter
+constants (H5), no rolling shutter in simulation (H6).
+
+**Changes**
+- `RotationStabilizer::band_weight()` (header + cpp): the band weight w
+  of the last frame (0 = held still, 1 = follows fully), reset to 0 on
+  `reset()` and on the first frame. Diagnostic only; the filter output is
+  unchanged.
+- gtest `BandWeightShowsHoldOrFollow` (small sway -> 0, 30 deg/s pan ->
+  > 0.5, always in [0, 1]); `#include <algorithm>` added to the test.
+- `ablation_replay`: new CSV column `band_w`.
+- `eis_metrics.py`: `band_pct`, `band_mean` (reads `band_w` if present,
+  else 0); new unit test (11/11 pass). `analyze_ablation.py`: "in band %"
+  column in T1, T2, sweep and robustness tables (synthetic end-to-end run
+  OK).
+- `make_configs.py`: `S_tc1s`, `S_tc3s`, `S_tc10s` (accel time constant,
+  H4); 34 configurations.
+- `docs/ablation_plan.md` §9 table updated, §10 added; `YAPILACAKLAR.md`
+  §1 (gtest step) and §3 (hypothesis checklist, look-ahead task).
+
+### Error log
+
+1. **Scripted multi-file edit stopped halfway**
+   - Error: the Python edit helper asserted on a string in
+     `ablation_replay.cpp` after the header, cpp and test edits were
+     already written; the replay file was left unchanged.
+   - Fix: made the remaining replay edits one by one with the editor and
+     reviewed `git diff` of all four files.
+   - Follow-on: none found; the diff shows each change once.
+
+2. **C++ still not compiled** (no Eigen/OpenCV/gtest here)
+   - Accepted risk; the new code is small (one member, one accessor, one
+     column). The core library is shared with the node: the node is
+     unchanged in behaviour but must be rebuilt.
+
+3. **Possible effects of the changes (checked)**
+   - `band_weight()` does not change the filter: `w` is computed as
+     before and only stored.
+   - Old replay CSVs without `band_w` still load (`band_w` = 0).
+   - `S_crop*` ids use `int(crop * 100)`; checked that 0.70-0.90 give
+     70-90 (no float rounding down).
+   - The H1-H6 numbers come from LOG.md and code, not from new
+     measurements; they are hypotheses, not results.
+
+## 2026-11-13 (3) — Local C++ build, synthetic pre-study, look-ahead stabilizer (user: "proje üzerine çalışmaya devam et")
+
+**Summary given to the user:** the C++ could now be compiled and tested on
+the Windows machine (Eigen + googletest downloaded to the scratchpad, plus
+a small stand-in header for the OpenCV core types; nothing installed
+system-wide). With that, the whole chain ran on calibrated synthetic
+flights with the real filter code. Findings (synthetic, to be confirmed
+in SITL; `docs/ablation_plan.md` §11):
+- H1 supported: follow-band share 27/50/71% (low/medium/high) while the
+  reduction falls 83/68/29%. The live SITL numbers have the same shape.
+- New `LookaheadStabilizer` (H2) and a hybrid mode (crop_aware run on the
+  look-ahead-smoothed path): never worse, +4 points at medium and +12 at
+  high wind with only 67 ms delay (+19 with 300 ms).
+- The estimator is not the limit at high wind (oracle = C4).
+- IMU-camera timing is first-order (H7): +-5 ms nearly doubles the
+  jitter, ~15 ms is worse than raw.
+- Measurement validity: the ground-truth pose rate must be >= ~100 Hz
+  (31 Hz biased raw -16%, stabilized +25%); Gazebo may publish poses at
+  60 Hz by default -> `export_bag.py` now warns.
+
+**Changes**
+- `rotation_stabilizer.hpp/.cpp`: public `crop_overshoot_px()` and
+  `stabilizing_homography()` (moved out of the class/anonymous namespace;
+  behaviour unchanged, 7/7 old gtests pass).
+- New `lookahead_stabilizer.hpp/.cpp` (+ CMake core source) and
+  `test/test_lookahead_stabilizer.cpp` (5 gtests, + CMake target).
+- `ablation_replay`: modes `lookahead`, `lookahead_crop_aware`; optional
+  config column `lookahead_frames`; rows written via one `write_row`.
+- `make_configs.py`: C5, C6, `L_delay*f`, `L_cadelay*f`, negative
+  offsets `R_offset-10/-5/-2ms` (50 configurations).
+- `analyze_ablation.py`: C5/C6 in T1, "L" table, F5 (delay vs jitter),
+  F3 with negative offsets.
+- `export_bag.py`: prints IMU/frame/pose rates, warns below 100 Hz pose.
+- New `scripts/ablation/sim_flight.py` and `run_all.sh synthetic`.
+- `docs/ablation_plan.md`: §9 status, H7 in §10, new §11;
+  `YAPILACAKLAR.md` updated.
+
+### Error log
+
+1. **No Eigen/OpenCV/gtest on Windows -> C++ never compiled before**
+   - Fix: Eigen 3.4.0 and googletest 1.14.0 source archives into the
+     scratchpad; a stand-in `opencv2/core.hpp` (Matx33d via Eigen, Vec3d,
+     Point2d, Size) also in the scratchpad, not in the repo.
+   - Follow-on (accepted): the stand-in is not OpenCV. Matx semantics used
+     here are plain 3x3 algebra, but the first real build is on Ubuntu.
+
+2. **First synthetic flight far too rough** (raw 1.95 deg/frame at
+   "medium" vs ~0.14-0.29 measured live)
+   - Fix: calibrated generator (smooth slow sway with the measured std +
+     fast jitter tuned to the measured frame-to-frame RMS).
+
+3. **Oracle much better than C4 in the synthetic data - my artefact**
+   - Cause: the generator stamped each gyro sample at the START of its
+     interval; the estimator integrates it over the preceding dt -> 4 ms
+     lag. Checked separately that the 125 Hz ground truth was not the
+     cause (250 Hz gave the same gap).
+   - Fix: stamp at the end of the interval; gap 0.177 -> 0.113 vs 0.106.
+   - Follow-on: this is real for SITL too (H7, offset sweep extended).
+
+4. **gtest `FastJitterIsRemoved` failed at first** (0.172 vs limit 0.114)
+   - Cause: wrong test criterion - it compared with 10% of the raw step,
+     which includes the slow sway the filter is meant to keep.
+   - Fix: compare the output with the jitter-free slow path (RMS < 0.1
+     deg); passes. The code was not changed for this.
+
+5. **Scripted edit of `ablation_replay.cpp` failed twice on the
+   `'\n'` C++ literal** (string matching in the helper)
+   - Fix: built the backslash with `chr(92)`; no partial write (the
+     helper writes only after all replacements matched).
+
+6. **Pure look-ahead was worse than crop_aware at low/medium wind**
+   - Cause: a centered Gaussian keeps the slow sway; the frame-to-frame
+     metric rewards holding still.
+   - Fix: hybrid mode (crop_aware on the smoothed path) - never worse in
+     the synthetic runs.
+   - Follow-on (open): at 6-9 frames the hybrid shows a border in 0.5-1.2%
+     of the high-wind frames (crop_aware checks the margin against the
+     smoothed path, the border against the real one). A clamp like in
+     `LookaheadStabilizer` would remove it.
+
+7. **`run_all.sh` help range off by one after adding lines** -> 2-15.
+
+8. **Possible effects (checked)**
+   - The node uses only `RotationStabilizer::update()` and its accessors;
+     their behaviour is unchanged (old gtests pass). The node itself has
+     not been compiled (rclcpp not available).
+   - Old config CSVs without `lookahead_frames` still load (default 0).
+   - Nothing committed or pushed. Scratchpad files (deps, stand-in header,
+     synthetic runs) are not part of the repo.
+
+## 2026-11-13 (4) — Shared crop clamp for the hybrid mode (stopped by the user)
+
+- `fit_in_crop()` (rotation_stabilizer.hpp/.cpp): the bisection clamp
+  moved out of `LookaheadStabilizer`; that class and the replay's
+  `lookahead_crop_aware` mode now both use it, so the hybrid no longer
+  shows the border (was 0.5-1.2% of high-wind frames at 6-9 frames delay).
+- Built and tested locally: 7/7 + 5/5 gtests pass.
+- NOT verified: the synthetic re-run that would show the border at 0% and
+  the new jitter numbers was stopped by the user mid-run. §11 numbers are
+  from before this change. Next step: rerun the grid on the synthetic
+  flights (`run_all.sh synthetic` -> `replay` -> `analyze`) and update §11.
+
+## 2026-11-26 — Careful review, wind-injection fix, new tests, synthetic re-run
+
+Asked: review the whole project carefully, it must work well. Read the node,
+estimator, stabilizers, replay tool, metrics, analysis, recording and
+environment scripts.
+
+### Errors found and fixed
+
+1. **Wind injection never started (critical, my own edit of 2026-11-13)**
+   - Cause: when `--seed` was added to `start_wind()` in `scripts/test_env.sh`,
+     the line continuation was written as a literal `\n` instead of
+     backslash + newline. Bash turned it into an extra argument `n`;
+     `inject_wind.py` exited at once ("unrecognized arguments: n").
+   - Effect: every `test_env.sh` start since then had NO wind, and
+     `record_run.sh` did not check it, so the whole ablation grid would
+     have been recorded as calm flights that look valid.
+   - Fix: real line continuation; checked with `bash -n` and an argument
+     echo (`--seed 3` arrives as two words, no `n`).
+   - Follow-on: added a guard in `record_run.sh`: the run stops with an
+     error unless `inject_wind.py` is running and its log has
+     "Injecting turbulence". Risk: a renamed print would block recording
+     (the message text is now part of the contract).
+   - Not fixed (cosmetic): two lines of `run_all.sh synthetic` were joined
+     by the same edit; they still work.
+
+2. **Flight shorter than planned if Gazebo runs slower than real time**
+   - Cause: `record_run.sh` records for a wall-clock time; with RTF < 1
+     the sim-time span is shorter, and 60 s are evaluated after 5 s.
+   - Fix: `export_bag.py` warns below 65 s of frames.
+   - Follow-on (accepted): the 20 s trial recording will show this
+     warning; it is expected there.
+
+### Tests added (22 gtests now, all pass with the stand-in build)
+
+- `test/test_attitude_estimator.cpp` (8): gravity init, waiting for a
+  usable accelerometer, level at rest, following a gyro rotation, roll/pitch
+  bias learning, accelerometer gate, and two tests that pin the known
+  limitations: H3 (yaw bias not learned, heading drifts bias x time) and
+  H4 (1 m/s^2 sideways for 20 s tilts the estimate 4-6.5 deg).
+  - Error while writing: 2 tests failed at first. (a) acos near 1 resolves
+    only ~1e-8 -> tolerance 1e-6. (b) Following a 20 deg/s roll left
+    0.066 deg error: like MahonyAHRS, each update compares the new
+    accelerometer sample with the previous sample's attitude, a fake tilt
+    of ~w*dt. Code not changed (standard, slow error, small against the
+    sway); documented in the test, tolerance 0.1 deg.
+- `test_rotation_stabilizer.cpp` (+2): camera mount axes of
+  `body_from_optical()` (forward and downward camera) and `fit_in_crop()`
+  (fitting target unchanged, large one clamped exactly to the edge).
+- `CMakeLists.txt`: `test_attitude_estimator` added.
+- Build: Windows, g++ (llvm-mingw) C++20, Eigen 3.4.0, googletest 1.14.0
+  and a stand-in `opencv2/core.hpp` in the scratchpad (not OpenCV). The
+  node itself is still not compiled (no rclcpp here).
+
+### Synthetic re-run (open item of 2026-11-13 (4))
+
+3 winds x 5 seeds, all 50 configurations: jitter reductions identical to
+the §11 table, border 0% everywhere (the 300 ms hybrid had 1.2%). §11
+updated. Oracle sanity check: 0/5 runs worse than C4 at every wind.
+
+### Still open (not changed in this session)
+
+- 81 lint failures in `colcon test` (copyright headers or excluding the
+  style linters): user decision, see 2026-10-2x entry.
+- The default mode has no Kalman filter (Mahony); the wind-estimating
+  Kalman (plan step 2) is not started.
+- Nothing committed or pushed.
+
 ## 2026-11-28 — Ubuntu bring-up of the ablation tools + live SITL timing
 
 - **Build / unit tests:** `colcon build` passes. gtest 22/22
@@ -2164,3 +2501,209 @@ User choice (from the crop x delay table above): crop 70%, 15 frames.
 - Commits e820341 (ground truth recorder, reject check) and e3cfc70
   (look-ahead hybrid in the node) and this log entry pushed to
   `origin/main` (no Claude lines in the messages).
+
+## 2026-11-29 — Pull of 635d9e2, Windows build + tests (user: "kodu derle testleri değerlendir")
+
+- **Pull:** `git pull --ff-only` 6c93779 -> 635d9e2. The uncommitted local
+  LOG.md entries (2026-11-13 ... 2026-11-26) were merged before the pulled
+  2026-11-28 entries (2166 + 337 = 2503 lines, nothing lost). LOG.md still
+  uncommitted.
+- **Build (Windows, not the real one):** llvm-mingw g++ C++20 -O2 -Wall
+  -Wextra -Wpedantic, Eigen 3.4.0, googletest 1.14.0 and the stand-in
+  `opencv2/core.hpp` (copied from the 2026-11-13 scratchpad). Built: core
+  (attitude_estimator, rotation_stabilizer, lookahead_stabilizer,
+  roll_rate_fusion_filter), 3 gtest binaries, `ablation_replay`. No warning
+  in project code. NOT built here: node, demo, frame_motion_estimator
+  (need real OpenCV imgproc/video + rclcpp); the node was built on Ubuntu
+  on 2026-11-28 (entry above).
+- **Tests:** gtest 22/22 (attitude 8, lookahead 5, rotation 9);
+  `test_eis_metrics.py` 11/11 (unittest); `py_compile` of all ablation
+  scripts OK; `bash -n` OK for record_run.sh, run_all.sh, test_env.sh.
+- **Synthetic end-to-end** (sim_flight presets of run_all.sh, 3 winds x 10
+  seeds, make_configs main 24 / all 65 configs, replay, analyze; 1130 rows,
+  5 figures, about 6 min): C4 82.9 / 68.2 / 28.5 %, C5 65.6 / 58.3 / 41.2 %,
+  C6 83.2 / 70.9 / 39.8 % (low / medium / high) = same as §11 and the
+  Ubuntu run. Border 0.0 % in every look-ahead / crop_aware config. New
+  default (crop 0.7, 15 frames, `T_c70_d15f`): 88.2 / 82.1 / 53.8 %, best or
+  tied-best at every wind.
+
+### Error log
+
+1. **Sanity check "oracle worse than C4 by >5%" = 1/10 at low and medium**
+   - Error: the 2026-11-13 run had 0/5; seeds 6-10 are new. Low seed 6:
+     C4 0.0346, oracle 0.0394 deg/frame (+13.7 %, 0.005 deg absolute);
+     medium seed 6: +7.2 %. At high wind 5/10 seeds oracle is 0.5-2.2 %
+     worse (under the 5 % limit).
+   - Cause (likely, not proven): crop_aware hold/follow switching is not
+     monotonic in the attitude error; a slightly different path can move a
+     follow transition. Not a regression: seeds 1-5 give the same numbers
+     as before. **Refuted in the next entry** (low seed 6 has no follow
+     phase at all; see "Fix plan for the ablation sanity check").
+   - Fix: none in code. Open option: report the check with an absolute
+     floor (e.g. ignore < 0.01 deg/frame) or test oracle vs C4 on the
+     `C2_ema_nocrop` path, where switching does not exist.
+   - Follow-on: none.
+
+2. **pytest not installed** -> ran `python -m unittest` instead. Follow-on:
+   none.
+
+## 2026-11-29 (2) — Fix plan for the ablation sanity check (user: "düzeltmek için önce plan yap hangi yöntemler kullanılarak düzeltilebilir sorunları log.md ye yaz")
+
+Plan only, no code changed. Diagnosis made on the synthetic run of the
+entry above (per-frame replay CSVs, `R_out = R_true * R_est^T * R_tgt`,
+frames after the 5 s warm-up).
+
+### Problems
+
+**P1. The check "oracle worse than C4 by >5%" tests something that is not
+guaranteed.** (`analyze_ablation.py` lines 175-179)
+
+| run | config | output jitter | target step | estimator-error step | mean band weight |
+|---|---|---|---|---|---|
+| low s6 | C4_full | 0.0347 | 0.0261 | 0.0253 | 0.036 |
+| low s6 | C4c_oracle | 0.0392 | 0.0392 | 0 | 0.061 |
+| low s1 | C4_full | 0.0418 | 0.0345 | 0.0265 | 0.056 |
+| low s1 | C4c_oracle | 0.0251 | 0.0251 | 0 | 0.043 |
+| medium s6 | C4_full | 0.0958 | 0.0937 | 0.0253 | 0.110 |
+| medium s6 | C4c_oracle | 0.1020 | 0.1020 | 0 | 0.106 |
+
+(deg/frame, RMS; band weight = `band_w`, 0 = hold, 1 = follow)
+
+- The first hypothesis (hold/follow switching) is wrong: low s6 never
+  enters the follow phase (band weight max 0.47 / 0.50).
+- What happens: output jitter = motion of the target + estimator error.
+  The oracle removes the estimator error, but crop_aware is a non-linear,
+  position-dependent filter: its pull (band weight) depends on where the
+  window sits in the inner region. The estimator's slow error (mean about
+  1 deg, the known H3 yaw-bias / H4 tilt-leak behaviour) moves the
+  window, and on seed 6 this happens to keep it nearer the centre: band
+  weight 0.036 vs 0.061, target step 0.026 vs 0.039. So "a better
+  estimate gives less jitter" is not a law for crop_aware; on single
+  runs the estimator can win by luck. This is not a code bug.
+- The check was meant to catch plumbing errors (axes, time offset,
+  frames, GT lookup). For that it is weak too: a real bug of a few
+  percent would hide in this run-to-run spread.
+
+**P2. `C4_full` is no longer the node's default.** `make_configs.py`
+`DEFAULT` still says "config/params.yaml" but uses crop 0.8, inner 0.9,
+no look-ahead; `params.yaml` has been crop 0.7, inner 0.85,
+`lookahead_frames: 15` since 2026-11-28 (= `T_c70_d15f`). T1, T2 (C4a/b/c
+leave-one-out), the robustness rows and the sanity check all measure the
+old default. Results stay valid as an ablation of the old causal mode,
+but the thesis table "full system" no longer matches what the node runs.
+
+### Methods that can fix P1 (one or more)
+
+| # | method | what it fixes | cost / risk |
+|---|---|---|---|
+| A | **Exact plumbing invariants instead of a ranking:** (a) oracle + `smoothing=none` must give jitter 0 (exactly R_out = I up to float), (b) on the oracle rows R_out must equal R_tgt frame by frame, (c) `est` and `true` are on the same axes: mean estimator error < X deg at low wind | catches the bugs the check was written for, without false alarms | small: 1 config (`C0c_oracle_none`) + 3 lines in `sanity()` |
+| B | **Report estimator error directly:** new columns `est_err_deg` (RMS angle of R_est R_true^T) and `est_err_step` per run; table per wind | separates estimator quality from smoothing luck; useful for phase 2 (wind-estimating Kalman) | small: `eis_metrics.py` + 1 test |
+| C | **Paired statistics over seeds instead of per-run 5%:** one-sided Wilcoxon oracle > C4, flag only if p < 0.05 and mean difference > threshold | removes single-run luck | small; still tests a non-guaranteed claim, so only "info", not pass/fail |
+| D | **Absolute floor:** ignore differences < 0.01 deg/frame | hides low-wind noise (low s6: 0.005) | 1 line; does NOT fix medium s6 (0.006 -> under the floor too, but only by chance) |
+| E | **Oracle check on a linear path:** `C2c_oracle_nocrop` (EMA, no crop) | less non-linear than crop_aware | EMA is also input-dependent; not a guarantee either; weak |
+| F | **More seeds / longer runs** | shrinks the spread | does not change the cause; only for the final thesis numbers |
+
+**Recommended:** A + B as the pass/fail check, C as an information line
+(oracle vs C4 mean and p), drop the per-run 5% rule. D, E, F not needed.
+Test: synthetic run must give A = pass at every wind and the new table
+must show est error ~1 deg low wind; add a unit test in
+`test_eis_metrics.py` for the estimator-error metric.
+
+### Methods for P2
+
+| # | method | pro | con |
+|---|---|---|---|
+| G | **Change `DEFAULT` to the node default** (crop 0.7, inner 0.85, `lookahead_crop_aware`, 15 frames) | "full system" = what flies; C4a/b/c become leave-one-out of the real system | all sweep/robustness rows shift; the 2026-11-28 SITL grid (40 flights) needs only a replay (no new flights), but §11 / old tables change meaning |
+| H | **Keep `DEFAULT`, add a `C7_default` group** (= T_c70_d15f + its own no-accel / no-interp / oracle rows) | old tables stay comparable; new default fully ablated | two "full systems" in the report, must be named clearly |
+| I | Only fix the comment in `make_configs.py` | 1 line | thesis table still measures the old mode |
+
+**Recommended:** H now (no old numbers lose their meaning), then G when
+the thesis tables are written. Either way: replay the existing SITL grid
+on Ubuntu (no new flights needed) and update `docs/ablation_plan.md`.
+
+### Order of work (when approved)
+
+1. B: estimator-error metric + unit test.
+2. A + C in `analyze_ablation.py` (`sanity()`), config `C0c_oracle_none`.
+3. H: `C7_default` group in `make_configs.py`, comment of `DEFAULT` fixed.
+4. Windows: rebuild not needed (Python only); synthetic run 3 x 10 seeds,
+   check A = pass everywhere, compare tables.
+5. Ubuntu: replay + analyze of the 40-flight SITL grid; log the numbers.
+6. Ask about commit/push.
+
+### Error log
+
+1. **First cause hypothesis wrong** (entry above: "hold/follow switching")
+   - Error: assumed without looking at the band weight.
+   - Fix: split the jitter by band weight and into target / estimator
+     parts (table in P1); low s6 has no follow phase.
+   - Follow-on: the earlier entry is marked "refuted".
+2. **pandas not installed** in the system Python -> rewrote the
+   diagnostic with numpy `genfromtxt`. Follow-on: none.
+
+## 2026-11-29 (3) — Fix plan carried out: estimator-error check + C7 node-default group (user: "başla")
+
+**Changes** (plan of the entry above, methods B, A, C, H)
+- `eis_metrics.py`: `estimator_error()` and 3 new columns in `runs.csv`:
+  `est_err_deg` (RMS angle of E = R_true R_est^T after removing its mean,
+  so the constant world offset cancels), `est_err_step_deg` (RMS change of
+  E per frame = what reaches the image), `est_align_ratio` (step / the same
+  with the truth shifted by -1 or +1 frame; inf if a shifted truth fits
+  exactly, nan without motion).
+- `test_eis_metrics.py`: 5 new tests (world offset cancels, slow drift,
+  one frame late -> inf, swapped axes -> > 0.5, no motion -> nan).
+  16/16 pass.
+- `make_configs.py`: `NODE_DEFAULT` + `default_group()`: `C7_default`
+  (lookahead_crop_aware, crop 0.7, inner 0.85, 15 frames = params.yaml,
+  all other values checked against params.yaml), `C7a_no_accel`,
+  `C7b_no_interp`, `C7c_oracle`; in the main group (all winds).
+  `DEFAULT` comment fixed (it is the pre-2026-11-28 default, not
+  params.yaml). Main 28 / all 69 configs.
+- `analyze_ablation.py`: C7 in T1; T2 for C4 and for C7; new table E
+  (estimator error); `sanity()`: PASS/FAIL for oracle E = I (< 1e-3 deg),
+  align < 0.3, error < 10 deg, for C4 and C7 at every wind; oracle vs
+  estimator now an information line (mean diff, runs, one-sided Wilcoxon).
+  The per-run 5 % rule is gone.
+- `docs/ablation_plan.md`: §5 C7 group, §6 check 3 rewritten (why the old
+  check was dropped), §9 table row.
+
+**Verification (synthetic, 3 winds x 10 seeds, only C7 replayed anew)**
+- All 18 checks PASS. align 0.03-0.09, error 1.3 / 1.5 / 3.0 deg
+  (low / medium / high), oracle error 0.
+- The check catches real faults (medium wind, max over seeds): R_offset
+  +-10 ms 0.66, +20 ms 1.29, +40 ms 2.43, +-5 ms 0.39 -> FAIL; +-2 ms 0.19,
+  gyro bias 0.05 rad/s 0.22, 15 Hz 0.085 -> PASS. `C4b_no_interp` /
+  `C7b_no_interp` (latest IMU sample, 20 ms arrival delay) give 1.09: the
+  check would flag them (they are not checked, they are the ablation of
+  the alignment).
+- C7_default (T1): 88.2 / 82.1 / 53.8 % (= `T_c70_d15f`, as it must).
+- Oracle vs estimator (info): low and medium the oracle is better on
+  average (p 0.98-1 for "oracle worse"); high wind equal (5-6/10 runs
+  either way, p 0.39-0.42), as before.
+- New finding (table E): the ~1-3 deg estimator error comes from the
+  accelerometer correction: no-accel rows have 0.06 deg (step 0.0034 vs
+  0.026). C7a_no_accel at low wind: 98.4 % vs 88.2 %. On this data the
+  gyro has no bias, so this only shows H4 (sideways accel leaks into tilt),
+  not that the accel correction should go: with a real gyro bias the
+  gyro-only estimate drifts (R_bias0.05: error 65 deg). Input for phase 2
+  (wind-estimating Kalman).
+- Not done: replay + analyze of the 40-flight SITL grid on Ubuntu (step 5
+  of the plan; `run_all.sh replay` then `analyze`, no new flights). The
+  align limit 0.3 is calibrated on synthetic data only: check it there.
+  Nothing committed.
+
+### Error log
+
+1. **Plan item A(a) was wrong** ("oracle + smoothing none must give jitter
+   0")
+   - Error: with smoothing none the output is the raw image, R_out =
+     R_true, whatever the estimate; the check would test nothing.
+   - Fix: replaced by the align ratio (time / axes) and the oracle E = I
+     check.
+   - Follow-on: the align ratio cannot see sub-frame offsets as a lag
+     (5-10 ms < 33 ms frame), so it is a ratio, not an arg-min of the lag.
+2. **First align limit 0.5 missed a 5 ms offset** (0.36-0.39)
+   - Fix: limit 0.3 (still passes gyro bias 0.05 at 0.22 and 15 Hz at
+     0.085).
+   - Follow-on: limit only calibrated on synthetic data (open, see above).
+3. **flake8 not installed** on Windows: style not checked; py_compile OK.

@@ -122,6 +122,42 @@ class MetricsTest(unittest.TestCase):
         self.assertAlmostEqual(m.band_pct, 25.0)
         self.assertAlmostEqual(m.band_mean, 0.125)
 
+    def sway(self, seed=2):
+        rng = np.random.default_rng(seed)
+        return Rotation.from_rotvec(np.cumsum(rng.normal(0, 0.003, (N, 3)), axis=0))
+
+    def test_estimator_error_ignores_the_world_offset(self):
+        r_true = self.sway()
+        offset = Rotation.from_rotvec([0.1, -0.2, 1.3])  # yaw starts anywhere
+        e = em.estimator_error(frames(r_true, offset * r_true, r_true))
+        self.assertLess(e.err_deg, 1e-6)
+        self.assertLess(e.step_deg, 1e-6)
+        self.assertLess(e.align_ratio, 1e-3)
+
+    def test_estimator_error_of_a_slow_drift(self):
+        r_true = self.sway()
+        drift = about(0, math.radians(0.01) * np.arange(N))  # 0.01 deg per frame
+        e = em.estimator_error(frames(r_true, drift * r_true, r_true))
+        self.assertAlmostEqual(e.step_deg, 0.01, places=4)
+        self.assertGreater(e.err_deg, 1.0)  # +-3 deg ramp around its mean
+        self.assertLess(e.align_ratio, 0.3)
+
+    def test_estimate_one_frame_late_fails_the_alignment(self):
+        r_true = self.sway()
+        r_est = Rotation.concatenate([r_true[:1], r_true[:-1]])  # est[k] = true[k-1]
+        self.assertEqual(em.estimator_error(frames(r_true, r_est, r_true)).align_ratio,
+                         math.inf)
+
+    def test_wrong_axes_fail_the_alignment(self):
+        r_true = self.sway()
+        swap = Rotation.from_euler("z", 90, degrees=True)  # x and y mixed up
+        r_est = swap * r_true * swap.inv()
+        self.assertGreater(em.estimator_error(frames(r_true, r_est, r_true)).align_ratio, 0.5)
+
+    def test_alignment_without_motion_is_unknown(self):
+        r = Rotation.identity(N)
+        self.assertTrue(math.isnan(em.estimator_error(frames(r, r, r)).align_ratio))
+
     def test_csv_round_trip(self):
         r = about(2, math.radians(0.5) * np.arange(N))
         header = ("t,true_w,true_x,true_y,true_z,est_w,est_x,est_y,est_z,"

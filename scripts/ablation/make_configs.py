@@ -7,7 +7,11 @@
   python3 scripts/ablation/make_configs.py robust > configs_robust.csv
   python3 scripts/ablation/make_configs.py all    > configs_all.csv
 
-Defaults are the values of config/params.yaml. C1 (roll_fusion) needs
+DEFAULT (C4_full and the sweeps / robustness rows built on it) is the
+causal crop_aware mode with crop 0.8: the node default until 2026-11-28.
+The node default since then (config/params.yaml: crop 0.7, inner 0.85,
+lookahead_frames 15) is the C7 group; C4 stays so that older tables keep
+their meaning. C1 (roll_fusion) needs
 images and optical flow, so it is not replayed here: run the node in
 roll_fusion mode on the image bags (`ros2 bag play`) and measure it with
 scripts/measure_jitter.py (M5).
@@ -20,7 +24,8 @@ COLUMNS = ["id", "smoothing", "crop", "inner_region", "decay", "beta", "ema_alph
            "gyro_bias_rad_s", "gyro_noise_std_rad_s", "time_offset_s", "frame_step",
            "arrival_delay_s", "seed", "lookahead_frames"]
 
-# config/params.yaml (gyro_homography, crop_aware) + no perturbation
+# Node default until 2026-11-28 (gyro_homography, causal crop_aware, crop
+# 0.8) + no perturbation. The current node default is NODE_DEFAULT (C7).
 DEFAULT = dict(smoothing="crop_aware", crop=0.8, inner_region=0.9, decay=0.95, beta=2.0,
                ema_alpha=0.15, level_horizon=1, time_constant_s=3.0, accel_tolerance=0.15,
                interpolate=1, oracle=0, gyro_bias_rad_s=0.0, gyro_noise_std_rad_s=0.0,
@@ -57,7 +62,22 @@ def main_group():
         cfg("C5_lookahead6", smoothing="lookahead", lookahead_frames=6),
         # H2 hybrid: crop_aware on the look-ahead-smoothed path, 2 frames = 67 ms
         cfg("C6_la_crop2", smoothing="lookahead_crop_aware", lookahead_frames=2),
-    ] + tune_group()
+    ] + default_group() + tune_group()
+
+
+# config/params.yaml since 2026-11-28: crop_aware on the look-ahead path.
+NODE_DEFAULT = dict(smoothing="lookahead_crop_aware", crop=0.7, inner_region=0.85,
+                    lookahead_frames=15)
+
+
+def default_group():
+    """C7 = the node default, with the same leave-one-out rows as C4."""
+    return [
+        cfg("C7_default", **NODE_DEFAULT),
+        cfg("C7a_no_accel", **NODE_DEFAULT, time_constant_s=1e6),
+        cfg("C7b_no_interp", **NODE_DEFAULT, interpolate=0),
+        cfg("C7c_oracle", **NODE_DEFAULT, oracle=1),
+    ]
 
 
 def tune_group():

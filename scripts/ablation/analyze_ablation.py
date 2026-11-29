@@ -27,9 +27,21 @@ import eis_metrics as em  # noqa: E402
 
 WIND_MS = {"0": 0.0, "low": 3.0, "medium": 8.0, "high": 14.0}
 RUN_RE = re.compile(r"^w(?P<wind>[^_]+)_s(?P<seed>\d+)$")
-MAIN = ["C0_raw", "C2_ema_nocrop", "C3_ema_crop80", "C4_full", "C5_lookahead6", "C6_la_crop2"]
-LOO = ["C4_full", "C4a_no_accel", "C4b_no_interp", "C4c_oracle"]
+MAIN = ["C0_raw", "C2_ema_nocrop", "C3_ema_crop80", "C4_full", "C5_lookahead6", "C6_la_crop2",
+        "C7_default"]
+# leave-one-out groups: C4 = old causal default (crop 0.8), C7 = node default
+LOO = {"C4_full": ["C4_full", "C4a_no_accel", "C4b_no_interp", "C4c_oracle"],
+       "C7_default": ["C7_default", "C7a_no_accel", "C7b_no_interp", "C7c_oracle"]}
 KEY = "jitter_total_deg"
+# Sanity limits (see sanity()). Synthetic runs (LOG.md 2026-11-29 (3)):
+# oracle error 0; align 0.03-0.09 without perturbation, 0.21 with gyro bias
+# 0.05 rad/s, 0.36-0.39 with a +-5 ms stamp offset, 0.60-0.66 with +-10 ms
+# (medium wind). 0.3 catches +-5 ms, which already costs a third of the
+# jitter reduction (H7). Calibrated on synthetic data only: check it on the
+# SITL grid before trusting a FAIL or a PASS near the limit.
+ORACLE_TOL_DEG = 1e-3
+ALIGN_RATIO_MAX = 0.3
+EST_ERR_MAX_DEG = 10.0
 
 
 def wind_ms(label: str) -> float:
@@ -134,20 +146,36 @@ def report(t: Table) -> str:
     out += [md_table(["wind", "config", "jitter", "roll", "pitch", "yaw", "reduction %",
                       "p vs raw", "border %", "follow err deg", "in band %", "n"], body), ""]
 
-    out += ["## T2 - leave-one-out (vs C4_full)", ""]
+    for base, group in LOO.items():
+        out += [f"## T2 - leave-one-out (vs {base})", ""]
+        body = []
+        for w in t.winds:
+            for c in group:
+                if not t.values(w, c, KEY):
+                    continue
+                p = t.wilcoxon(w, c, base) if c != base else float("nan")
+                body.append([w, c, fmt(*mean_ci(t.values(w, c, KEY))[:2]),
+                             fmt(*t.reduction(w, c)[:2], digits=1),
+                             "-" if math.isnan(p) else f"{p:.3g}",
+                             fmt(*mean_ci(t.values(w, c, "shake_deg"))[:2]),
+                             fmt(*mean_ci(t.values(w, c, "band_pct"))[:2], digits=1)])
+        out += [md_table(["wind", "config", "jitter", "reduction %", f"p vs {base}",
+                          "shake deg", "in band %"], body), ""]
+
+    out += ["## E - attitude estimator error", "",
+            "E = R_true R_est^T with its mean removed (the world frames differ by a "
+            "constant). error = RMS angle of E, step = RMS change of E per frame (what "
+            "reaches the image), align = step / step with the truth shifted by one frame "
+            "(time and axis check, small is good).", ""]
     body = []
+    est_configs = [c for g in LOO.values() for c in g if not c.endswith("_oracle")]
     for w in t.winds:
-        for c in LOO:
-            if not t.values(w, c, KEY):
-                continue
-            p = t.wilcoxon(w, c, "C4_full") if c != "C4_full" else float("nan")
-            body.append([w, c, fmt(*mean_ci(t.values(w, c, KEY))[:2]),
-                         fmt(*t.reduction(w, c)[:2], digits=1),
-                         "-" if math.isnan(p) else f"{p:.3g}",
-                         fmt(*mean_ci(t.values(w, c, "shake_deg"))[:2]),
-                         fmt(*mean_ci(t.values(w, c, "band_pct"))[:2], digits=1)])
-    out += [md_table(["wind", "config", "jitter", "reduction %", "p vs C4", "shake deg",
-                      "in band %"], body), ""]
+        for c in est_configs:
+            if t.values(w, c, "est_err_deg"):
+                body.append([w, c, fmt(*mean_ci(t.values(w, c, "est_err_deg"))[:2], digits=2),
+                             fmt(*mean_ci(t.values(w, c, "est_err_step_deg"))[:2], digits=4),
+                             fmt(*mean_ci(t.values(w, c, "est_align_ratio"))[:2])])
+    out += [md_table(["wind", "config", "error deg", "step deg/frame", "align"], body), ""]
 
     for title, prefix in (("L - look-ahead delay (H2)", "L_"), ("S - parameter sweeps", "S_"),
                           ("T - crop x look-ahead delay", "T_"), ("R - robustness", "R_")):
@@ -171,15 +199,62 @@ def report(t: Table) -> str:
         for c in ("C0_raw", "C4_full"):
             out.append(f"- 0 m/s, {c}: jitter {fmt(*mean_ci(t.values('0', c, KEY))[:2])} "
                        "(should be near zero)")
-    for w in t.winds:
-        x, y = t.paired(w, "C4c_oracle", "C4_full", KEY)
-        if len(x):
-            worse = int(np.sum(x > y * 1.05))
-            out.append(f"- wind {w}: oracle worse than C4 by >5% in {worse}/{len(x)} runs "
-                       "(should be 0)")
+    out += sanity(t)
     out += ["- M1 vs M5 (optical flow) and replay determinism: check by hand, "
             "see docs/ablation_plan.md section 6.", ""]
     return "\n".join(out)
+
+
+def sanity(t: Table):
+    """Pass/fail checks of the pipeline (axes, stamps, ground truth), plus
+    oracle vs estimator as information only: crop_aware is a non-linear,
+    position-dependent filter, so a better estimate does not always give
+    less jitter on a single run (LOG.md 2026-11-29 (2))."""
+    out = []
+    fails = 0
+
+    def check(ok, text):
+        nonlocal fails
+        fails += 0 if ok else 1
+        out.append(f"- {'PASS' if ok else 'FAIL'}: {text}")
+
+    for base, group in LOO.items():
+        oracle = group[-1]
+        for w in t.winds:
+            err = t.values(w, oracle, "est_err_deg") + t.values(w, oracle, "est_err_step_deg")
+            if err:
+                check(max(err) < ORACLE_TOL_DEG,
+                      f"wind {w}, {oracle}: estimate = ground truth (max error "
+                      f"{max(err):.2g} deg, limit {ORACLE_TOL_DEG:g})")
+            ratio = [r for r in t.values(w, base, "est_align_ratio") if not math.isnan(r)]
+            if ratio:
+                check(max(ratio) < ALIGN_RATIO_MAX,
+                      f"wind {w}, {base}: stamps and axes aligned in {len(ratio)} runs "
+                      f"(align max {max(ratio):.3f}, limit {ALIGN_RATIO_MAX:g})")
+            err = t.values(w, base, "est_err_deg")
+            if err:
+                check(max(err) < EST_ERR_MAX_DEG,
+                      f"wind {w}, {base}: estimator error max {max(err):.2f} deg "
+                      f"(limit {EST_ERR_MAX_DEG:g})")
+    out.insert(0, f"**{fails} check(s) failed.**" if fails else "**All checks pass.**")
+    out.append("")
+
+    out.append("Oracle vs estimator (information, not a check; one-sided paired "
+               "Wilcoxon, H1: oracle has more jitter):")
+    out.append("")
+    for base, group in LOO.items():
+        oracle = group[-1]
+        for w in t.winds:
+            x, y = t.paired(w, oracle, base, KEY)
+            if not len(x):
+                continue
+            diff = mean_ci(list(x - y))
+            p = (float(stats.wilcoxon(x, y, alternative="greater").pvalue)
+                 if len(x) >= 5 and not np.allclose(x, y) else float("nan"))
+            out.append(f"- wind {w}, {oracle} - {base}: {fmt(*diff[:2], digits=4)} deg/frame, "
+                       f"oracle worse in {int(np.sum(x > y))}/{len(x)} runs, "
+                       f"p = {'-' if math.isnan(p) else f'{p:.3g}'}")
+    return out
 
 
 def plots(t: Table, root: str, runs_root: str):

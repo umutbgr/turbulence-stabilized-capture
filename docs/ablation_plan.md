@@ -87,7 +87,13 @@ Leave-one-out from C4:
 |---|---|---|
 | C4-a | no accel correction (gyro-only integration, `horizon_time_constant_s` -> very large) | value of the Mahony filter / bias estimate |
 | C4-b | no interpolation: latest IMU sample instead of the value at the image stamp | value of time alignment |
-| C4-c | **oracle**: ground-truth attitude instead of the estimator | upper bound; estimator error vs smoothing (Q3) |
+| C4-c | **oracle**: ground-truth attitude instead of the estimator | estimator error vs smoothing (Q3); not a strict upper bound for crop_aware (§6) |
+
+C4 is the causal crop_aware mode with crop 0.8, the node default until
+2026-11-28. The node default since then (crop 0.7, inner 0.85,
+`lookahead_frames` 15) is **C7_default**, with the same leave-one-out rows
+`C7a_no_accel`, `C7b_no_interp`, `C7c_oracle`. Sweeps and robustness stay
+on C4 so that the older tables keep their meaning.
 
 Sweeps on C4 (medium wind, all seeds):
 
@@ -104,7 +110,17 @@ Robustness on C4 (perturbations added in the replay tool, medium wind):
 
 1. 0 m/s wind: C0 and C4 jitter near zero.
 2. C0: M1 (ground truth) agrees with M5 (flow) within a stated tolerance.
-3. Oracle C4-c is never worse than C4.
+3. Pipeline checks on the attitude error E = R_true R_est^T (table E of the
+   report, PASS/FAIL in `analyze_ablation.py`, for C4 and C7):
+   oracle rows have E = I exactly; `align` = RMS step of E / the same with
+   the truth shifted by one frame stays below 0.3 (catches IMU-camera stamp
+   offsets of about 5 ms and more, and wrong axes, which push it to ~1);
+   the estimator error stays below 10 deg.
+   The former check "oracle C4-c is never worse than C4" was dropped
+   (2026-11-29): crop_aware is non-linear and depends on where the window
+   sits in the inner region, so on single runs the estimator's slow error
+   can happen to give less jitter. Oracle vs estimator is still reported
+   (paired one-sided Wilcoxon) as information.
 4. Replaying the same bag twice gives identical numbers (determinism).
 5. A gtest for the metric: a synthetic rotation sequence with known jitter.
 
@@ -157,7 +173,7 @@ shell/ROS scripts have not run.
 | `scripts/ablation/sim_flight.py`, `run_all.sh synthetic` | calibrated synthetic flights (section 11) | run |
 | `RotationStabilizer::band_weight()` + gtest `BandWeightShowsHoldOrFollow` | diagnostic for H1 (§10) | compiled + passes (stand-in header) |
 | `scripts/ablation/eis_metrics.py` | M1-M3, in-band % | 11 unit tests pass |
-| `scripts/ablation/analyze_ablation.py` | 5: T1, T2, S, R tables, sanity checks, F1-F4 | synthetic end-to-end run OK |
+| `scripts/ablation/analyze_ablation.py` | 5: T1, T2 (C4, C7), E, S, R, T tables, sanity checks, F1-F5 | synthetic end-to-end run OK |
 | `scripts/ablation/run_all.sh` | record / replay / analyze the grid | not run |
 
 Design choices made while implementing:
